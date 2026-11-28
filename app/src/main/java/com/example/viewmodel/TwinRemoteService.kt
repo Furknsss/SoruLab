@@ -13,6 +13,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 
 /**
@@ -26,7 +27,12 @@ import javax.net.ssl.HttpsURLConnection
 internal object TwinRemoteService {
     val configured: Boolean get() = BuildConfig.TWIN_ENGINE_URL.isNotBlank()
 
-    suspend fun generate(question: YksQuestion, context: Context, variantIndex: Int = 0): TwinQuestionModalData {
+    suspend fun generate(
+        question: YksQuestion,
+        context: Context,
+        variantIndex: Int = 0,
+        mode: TwinDifficultyMode = TwinDifficultyMode.EXACT
+    ): TwinQuestionModalData {
         return withContext(Dispatchers.IO) {
             try {
                 val endpoint = BuildConfig.TWIN_ENGINE_URL
@@ -37,6 +43,7 @@ internal object TwinRemoteService {
                     appendLine("Konu: " + question.topicHeader)
                     appendLine("Alt kazanım: " + question.learningOutcome)
                     appendLine("Soru tipi: " + question.questionType)
+                    appendLine("Mod: " + mode.name + " (" + mode.label + ")")
                     appendLine("Soru kökü: " + question.stemTop)
                     appendLine("Öncüller: " + question.bulletsOrSteps.joinToString(" | "))
                     appendLine("Yönerge: " + question.stemBottom)
@@ -46,11 +53,13 @@ internal object TwinRemoteService {
                     })
                 }.take(14000)
                 if (image.isBlank() && question.stemTop.length + question.stemBottom.length < 40) {
-                    return@withContext error(question, "Soru metni ve kaynak resmi eksik.")
+                    return@withContext error(question, mode, "Soru metni ve kaynak resmi eksik.")
                 }
                 val payload = JSONObject()
                     .put("questionId", question.id.take(160))
                     .put("variantIndex", variantIndex.coerceIn(0, 100_000))
+                    .put("mode", mode.name)
+                    .put("modeLabel", mode.label)
                     .put("subject", question.subject.take(120))
                     .put("topic", question.topicHeader.take(200))
                     .put("difficulty", question.difficulty.label.take(100))
@@ -80,7 +89,7 @@ internal object TwinRemoteService {
                         val detail = runCatching {
                             JSONObject(responseText).optString("detail")
                         }.getOrDefault("Görsel, soru veya cevap denetimi reddedildi.")
-                        return@withContext error(question, detail.take(180))
+                        return@withContext error(question, mode, detail.take(180))
                     }
                     val data = JSONObject(responseText)
                     require(data.optBoolean("accepted"))
@@ -88,7 +97,7 @@ internal object TwinRemoteService {
                     val allOptions = data.getJSONObject("options")
                     val labels = listOf("A", "B", "C", "D", "E")
                     val options = labels.associateWith { allOptions.getString(it).trim() }
-                    val correct = data.getString("correctOption").trim()
+                    val correct = data.getString("correctOption").trim().uppercase(Locale.ROOT)
                     val solution = data.getString("solutionExplanation").trim()
                     val diagram = data.optString("diagramJson").trim()
                     val generatedIllustration = data.optString("imageBase64").trim()
@@ -100,10 +109,31 @@ internal object TwinRemoteService {
                             it.isLetterOrDigit() || it == '+' || it == '/' || it == '='
                         })
                     }
-                    require(stem.length in 35..3000 && solution.length >= 40)
+                    require(stem.length in 24..3600 && solution.length >= 40)
                     require(correct in labels && options.values.all { it.isNotBlank() })
-                    require(options.values.map { it.trim().lowercase() }.distinct().size == 5)
+                    require(options.values.map { it.trim().lowercase(Locale.ROOT) }.distinct().size == 5)
                     if (diagram.isNotBlank()) require(TwinDiagramSpec.parse(diagram) != null)
+
+                    val stepCards = buildList {
+                        val arr = data.optJSONArray("stepByStepCards")
+                        if (arr != null) {
+                            for (i in 0 until arr.length().coerceAtMost(6)) {
+                                val step = arr.optString(i).trim()
+                                if (step.isNotBlank()) add(step)
+                            }
+                        }
+                    }
+                    val distractorMap = buildMap {
+                        val obj = data.optJSONObject("distractorReasons")
+                        if (obj != null) {
+                            for (label in labels) {
+                                if (label == correct) continue
+                                val reason = obj.optString(label).trim()
+                                if (reason.isNotBlank()) put(label, reason)
+                            }
+                        }
+                    }
+
                     TwinQuestionModalData(
                         topicTitle = question.topicHeader,
                         difficultyLabel = question.difficulty.label,
@@ -114,7 +144,13 @@ internal object TwinRemoteService {
                         diagramJson = diagram,
                         generatedIllustrationBase64 = generatedIllustration,
                         sourceDescription = data.optString("sourceDescription")
-                            .take(160).ifBlank { "Qwen + matematiksel denetim" }
+                            .take(160).ifBlank { "Qwen + matematiksel denetim" },
+                        subSkillBadge = data.optString("subSkillBadge").trim().take(80),
+                        twinMode = mode,
+                        hintText = data.optString("hintText").trim().take(360),
+                        distractorReasons = distractorMap,
+                        stepByStepCards = stepCards,
+                        transformationSummary = data.optString("transformationSummary").trim().take(240)
                     )
                 } finally {
                     conn.disconnect()
@@ -122,7 +158,7 @@ internal object TwinRemoteService {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error(question, "Yerel Qwen/SymPy servisine ulaşılamadı veya yanıt reddedildi: " +
+                error(question, mode, "Yerel Qwen/SymPy servisine ulaşılamadı veya yanıt reddedildi: " +
                     (e.localizedMessage ?: "bağlantı hatası").take(120))
             }
         }
@@ -164,9 +200,10 @@ internal object TwinRemoteService {
         }
     }
 
-    private fun error(question: YksQuestion, reason: String) = TwinQuestionModalData(
+    private fun error(question: YksQuestion, mode: TwinDifficultyMode, reason: String) = TwinQuestionModalData(
         topicTitle = question.topicHeader,
         difficultyLabel = question.difficulty.label,
+        twinMode = mode,
         errorMessage = "Güvenilir ikiz soru oluşturulamadı. " + reason
     )
 }

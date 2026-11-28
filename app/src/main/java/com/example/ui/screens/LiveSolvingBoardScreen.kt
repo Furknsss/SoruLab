@@ -98,6 +98,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.example.data.*
+import com.example.ui.components.TwinMathRichText
+import com.example.ui.components.TwinScientificDiagramCard
 import com.example.ui.drawing.EraserMode
 import com.example.ui.drawing.EraserSettingsPopoverCard
 import com.example.ui.drawing.PenSizePopoverCard
@@ -1002,7 +1004,9 @@ fun LiveSolvingBoardScreen(
     onAddQuestionToKumbara: (YksQuestion) -> Unit = {},
     customPublishers: List<YksPublisherInfo> = emptyList(),
     pageLayoutConfig: com.example.util.TestPageLayoutConfig = com.example.util.TestPageLayoutConfig(),
-    onUpdatePageLayoutConfig: ((com.example.util.TestPageLayoutConfig) -> Unit)? = null
+    onUpdatePageLayoutConfig: ((com.example.util.TestPageLayoutConfig) -> Unit)? = null,
+    onGenerateTwinWithMode: ((YksQuestion, TwinDifficultyMode, Int, (TwinQuestionModalData) -> Unit) -> Unit)? = null,
+    onSaveTwinToKumbara: (YksQuestion, TwinQuestionModalData) -> Unit = { _, _ -> }
 ) {
     var isImmersive by rememberSaveable(session.testItem.id) { mutableStateOf(false) }
     var activeLayoutConfig by remember(pageLayoutConfig) { mutableStateOf(pageLayoutConfig) }
@@ -1047,6 +1051,8 @@ fun LiveSolvingBoardScreen(
                 onSolveTwinTest = onSolveTwinTest,
                 onStrengthenFromFrequency = onStrengthenFromFrequency,
                 onGenerateTwinQuestion = onGenerateTwinQuestion,
+                onGenerateTwinWithMode = onGenerateTwinWithMode,
+                onSaveTwinToKumbara = onSaveTwinToKumbara,
                 onGenerateSolutionForQuestion = onGenerateSolutionForQuestion,
                 onAddQuestionToKumbara = onAddQuestionToKumbara,
                 customPublishers = customPublishers,
@@ -1104,6 +1110,8 @@ private fun LiveSolvingBoardContent(
     onSolveTwinTest: () -> Unit = {},
     onStrengthenFromFrequency: (com.example.util.FrequencyPracticeTarget) -> Unit = {},
     onGenerateTwinQuestion: (YksQuestion, (TwinQuestionModalData) -> Unit) -> Unit = { _, _ -> },
+    onGenerateTwinWithMode: ((YksQuestion, TwinDifficultyMode, Int, (TwinQuestionModalData) -> Unit) -> Unit)? = null,
+    onSaveTwinToKumbara: (YksQuestion, TwinQuestionModalData) -> Unit = { _, _ -> },
     onGenerateSolutionForQuestion: (YksQuestion, (String) -> Unit) -> Unit = { _, _ -> },
     onAddQuestionToKumbara: (YksQuestion) -> Unit = {},
     customPublishers: List<YksPublisherInfo> = emptyList(),
@@ -1234,6 +1242,27 @@ private fun LiveSolvingBoardContent(
     var activeTwinScreenData by remember { mutableStateOf<TwinQuestionModalData?>(null) }
     var isGeneratingTwin by remember { mutableStateOf(false) }
     var twinRequestVersion by remember { mutableIntStateOf(0) }
+    var twinVariantOffset by remember { mutableIntStateOf(0) }
+    fun requestTwinForQuestion(question: YksQuestion, resetOffset: Boolean) {
+        val nextOffset = if (resetOffset) 0 else (twinVariantOffset + 1)
+        twinVariantOffset = nextOffset
+        activeTwinScreenQuestion = question
+        activeTwinScreenData = null
+        isGeneratingTwin = true
+        val requestVersion = ++twinRequestVersion
+        val onTwinReady: (TwinQuestionModalData) -> Unit = { generated ->
+            if (requestVersion == twinRequestVersion && activeTwinScreenQuestion?.id == question.id) {
+                activeTwinScreenData = generated
+                isGeneratingTwin = false
+            }
+        }
+        val modeCallback = onGenerateTwinWithMode
+        if (modeCallback != null) {
+            modeCallback(question, TwinDifficultyMode.EXACT, nextOffset, onTwinReady)
+        } else {
+            onGenerateTwinQuestion(question, onTwinReady)
+        }
+    }
     LaunchedEffect(activeTwinScreenQuestion?.id, twinRequestVersion, isGeneratingTwin) {
         if (activeTwinScreenQuestion != null && isGeneratingTwin) {
             delay(150_000L)
@@ -1393,15 +1422,7 @@ private fun LiveSolvingBoardContent(
             },
             onRegenerateTwin = {
                 if (!isGeneratingTwin) {
-                    activeTwinScreenData = null
-                    isGeneratingTwin = true
-                    val requestVersion = ++twinRequestVersion
-                    onGenerateTwinQuestion(twinTargetQ) { generated ->
-                        if (requestVersion == twinRequestVersion && activeTwinScreenQuestion?.id == twinTargetQ.id) {
-                            activeTwinScreenData = generated
-                            isGeneratingTwin = false
-                        }
-                    }
+                    requestTwinForQuestion(twinTargetQ, resetOffset = false)
                 }
             }
         )
@@ -1450,16 +1471,7 @@ private fun LiveSolvingBoardContent(
             },
             onOpenTwinForQuestion = { q ->
                 showFullReportCardScreen = false
-                activeTwinScreenQuestion = q
-                activeTwinScreenData = null
-                isGeneratingTwin = true
-                val requestVersion = ++twinRequestVersion
-                    onGenerateTwinQuestion(q) { generated ->
-                        if (requestVersion == twinRequestVersion && activeTwinScreenQuestion?.id == q.id) {
-                            activeTwinScreenData = generated
-                            isGeneratingTwin = false
-                        }
-                    }
+                requestTwinForQuestion(q, resetOffset = true)
             }
         )
         return
@@ -1874,16 +1886,7 @@ private fun LiveSolvingBoardContent(
                                 },
                                 onOpenTwinScreen = { q ->
                                     openThreeDotQuestionNumber = null
-                                    activeTwinScreenQuestion = q
-                                    activeTwinScreenData = null
-                                    isGeneratingTwin = true
-                                    val requestVersion = ++twinRequestVersion
-                    onGenerateTwinQuestion(q) { generated ->
-                        if (requestVersion == twinRequestVersion && activeTwinScreenQuestion?.id == q.id) {
-                            activeTwinScreenData = generated
-                            isGeneratingTwin = false
-                        }
-                    }
+                                    requestTwinForQuestion(q, resetOffset = true)
                                 },
                                 onAddToKumbara = { q ->
                                     openThreeDotQuestionNumber = null
@@ -1954,16 +1957,7 @@ private fun LiveSolvingBoardContent(
                                 },
                                 onOpenTwinScreen = { q ->
                                     openThreeDotQuestionNumber = null
-                                    activeTwinScreenQuestion = q
-                                    activeTwinScreenData = null
-                                    isGeneratingTwin = true
-                                    val requestVersion = ++twinRequestVersion
-                    onGenerateTwinQuestion(q) { generated ->
-                        if (requestVersion == twinRequestVersion && activeTwinScreenQuestion?.id == q.id) {
-                            activeTwinScreenData = generated
-                            isGeneratingTwin = false
-                        }
-                    }
+                                    requestTwinForQuestion(q, resetOffset = true)
                                 },
                                 onAddToKumbara = { q ->
                                     openThreeDotQuestionNumber = null
@@ -4277,14 +4271,13 @@ private fun FullScreenTwinQuestionComparisonView(
     onRegenerateTwin: () -> Unit
 ) {
     var isTwinExpanded by remember(originalQuestion.id) { mutableStateOf(false) }
+    var phoneSelectedTab by remember(originalQuestion.id) { mutableIntStateOf(0) } // 0 = İkiz Sorusu, 1 = Test Sorusu
     BackHandler(enabled = isTwinExpanded) { isTwinExpanded = false }
     var twinSelectedOption by remember(originalQuestion.id) { mutableStateOf<String?>(null) }
     var isTwinAnswerRevealed by remember(originalQuestion.id) { mutableStateOf(false) }
     var originalTwinStrokes by remember(originalQuestion.id) { mutableStateOf<List<DrawStroke>>(emptyList()) }
     var twinStrokes by remember(originalQuestion.id) { mutableStateOf<List<DrawStroke>>(emptyList()) }
-    LaunchedEffect(isLoadingTwin, twinData?.questionStem) {
-        // Never keep the previous twin's marked answer or sketches when a
-        // new variant is requested, even when the source question is unchanged.
+    LaunchedEffect(isLoadingTwin, twinData?.questionStem, twinData?.sourceQuestionId) {
         if (isLoadingTwin || twinData != null) {
             twinSelectedOption = null
             isTwinAnswerRevealed = false
@@ -4309,6 +4302,503 @@ private fun FullScreenTwinQuestionComparisonView(
         )
     }
 
+    val sourceQuestionCard: @Composable (Modifier) -> Unit = { paneModifier ->
+        Column(modifier = paneModifier) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+                color = Color(0xFF1E1B4B)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Test Sorusu",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
+                color = Color.White,
+                border = BorderStroke(1.5.dp, Color(0xFFCBD5E1)),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                TwinQuestionInkCanvas(
+                    strokes = originalTwinStrokes,
+                    onStrokesChange = { originalTwinStrokes = it },
+                    activeTool = activeTool,
+                    selectedStrokeSizeIndex = selectedStrokeSizeIndex,
+                    penThickness = penThickness,
+                    eraserMode = eraserMode,
+                    eraserThickness = eraserThickness,
+                    selectedPenColorHex = selectedPenColorHex
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            contentAlignment = Alignment.TopStart
+                        ) {
+                            if (originalBitmap != null) {
+                                val aspect = originalBitmap.width.toFloat() /
+                                    originalBitmap.height.toFloat().coerceAtLeast(1f)
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    Image(
+                                        bitmap = originalBitmap.asImageBitmap(),
+                                        contentDescription = "Orijinal Test Sorusu",
+                                        contentScale = ContentScale.Fit,
+                                        alignment = Alignment.TopStart,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(aspect)
+                                    )
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TwinMathRichText(
+                                        text = originalQuestion.stemTop.ifBlank { "${originalQuestion.number}. Soru" },
+                                        color = Color(0xFF1E293B),
+                                        fontSize = 14.5.sp,
+                                        lineHeight = 21.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (originalQuestion.bulletsOrSteps.isNotEmpty()) {
+                                        originalQuestion.bulletsOrSteps.forEach { bullet ->
+                                            TwinMathRichText(
+                                                text = bullet,
+                                                color = Color(0xFF334155),
+                                                fontSize = 13.5.sp,
+                                                lineHeight = 20.sp
+                                            )
+                                        }
+                                    }
+                                    if (originalQuestion.stemBottom.isNotBlank()) {
+                                        TwinMathRichText(
+                                            text = originalQuestion.stemBottom,
+                                            color = Color(0xFF1E293B),
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Doğru Cevap:",
+                                    color = Color(0xFF334155),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (originalQuestion.answerKeyVerified) Color(0xFF15803D) else Color(0xFFB45309),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = if (originalQuestion.answerKeyVerified) originalQuestion.correctOption else "?",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Senin Cevabın:",
+                                    color = Color(0xFF334155),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp
+                                )
+                                val hasStudentAns = !studentAnswer.isNullOrBlank()
+                                val isStudentRight = originalQuestion.answerKeyVerified && studentAnswer == originalQuestion.correctOption
+                                Surface(
+                                    shape = CircleShape,
+                                    color = when {
+                                        !hasStudentAns -> Color.White
+                                        isStudentRight -> Color(0xFF15803D)
+                                        !originalQuestion.answerKeyVerified -> Color(0xFFB45309)
+                                        else -> Color(0xFFDC2626)
+                                    },
+                                    border = BorderStroke(
+                                        1.2.dp,
+                                        if (!hasStudentAns) Color(0xFFCBD5E1) else Color.Transparent
+                                    ),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = studentAnswer?.ifBlank { "-" } ?: "-",
+                                            color = if (!hasStudentAns) Color(0xFF64748B) else Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val twinQuestionCard: @Composable (Modifier) -> Unit = { paneModifier ->
+        Column(modifier = paneModifier) {
+            Surface(
+                shape = if (isTwinExpanded) RoundedCornerShape(0.dp)
+                else RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+                color = Color(0xFFF59E0B)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .padding(start = 18.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (isTwinExpanded) "İkiz Sorusu • Tam Ekran" else "İkiz Sorusu",
+                        color = Color(0xFF422006),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp
+                    )
+                    IconButton(
+                        onClick = { isTwinExpanded = !isTwinExpanded },
+                        modifier = Modifier.testTag("twin_fullscreen_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (isTwinExpanded) Icons.Filled.Minimize
+                            else Icons.Filled.Maximize,
+                            contentDescription = if (isTwinExpanded) "İkiz soruyu küçült"
+                            else "İkiz soruyu tam ekran büyüt",
+                            tint = Color(0xFF422006),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = if (isTwinExpanded) RoundedCornerShape(0.dp)
+                else RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
+                color = Color.White,
+                border = BorderStroke(if (isTwinExpanded) 2.dp else 1.5.dp, Color(0xFFF59E0B)),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                TwinQuestionInkCanvas(
+                    strokes = twinStrokes,
+                    onStrokesChange = { twinStrokes = it },
+                    activeTool = activeTool,
+                    selectedStrokeSizeIndex = selectedStrokeSizeIndex,
+                    penThickness = penThickness,
+                    eraserMode = eraserMode,
+                    eraserThickness = eraserThickness,
+                    selectedPenColorHex = selectedPenColorHex
+                ) {
+                    if (isLoadingTwin || twinData == null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator(color = Color(0xFFEA580C))
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "İkiz soru hazırlanıyor ve doğrulanıyor...",
+                                color = Color(0xFF475569),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else if (twinData.errorMessage != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = twinData.errorMessage,
+                                color = Color(0xFFB91C1C),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.testTag("twin_generation_error")
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Surface(
+                                onClick = onRegenerateTwin,
+                                modifier = Modifier.testTag("retry_twin_generation_btn"),
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xFF1D4ED8)
+                            ) {
+                                Text(
+                                    text = "Yeniden İkiz Oluştur",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (twinData.sourceDescription.isNotBlank()) {
+                                    Text(
+                                        text = twinData.sourceDescription,
+                                        color = Color(0xFF64748B),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.testTag("twin_question_provenance")
+                                    )
+                                }
+                                if (twinBitmap != null) {
+                                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                        val aspect = twinBitmap.width.toFloat() /
+                                            twinBitmap.height.toFloat().coerceAtLeast(1f)
+                                        Image(
+                                            bitmap = twinBitmap.asImageBitmap(),
+                                            contentDescription = "Doğrulanmış farklı ikiz soru",
+                                            contentScale = ContentScale.Fit,
+                                            alignment = Alignment.TopStart,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(aspect)
+                                                .testTag("verified_twin_question_image")
+                                        )
+                                    }
+                                } else if (twinData.croppedImagePath.isNotBlank() ||
+                                    twinData.imageBase64.isNotBlank()) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFFEA580C),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Text("Kaynak soru görseli açılıyor...", fontSize = 12.sp)
+                                } else if (twinData.questionStem.isNotBlank()) {
+                                    TwinMathRichText(
+                                        text = twinData.questionStem,
+                                        color = Color(0xFF1E293B),
+                                        fontSize = 15.sp,
+                                        lineHeight = 22.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("twin_question_stem")
+                                    )
+                                }
+                                if (twinData.diagramJson.isNotBlank()) {
+                                    TwinScientificDiagramCard(
+                                        diagramJson = twinData.diagramJson,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("twin_generated_diagram")
+                                    )
+                                }
+                                if (twinData.generatedIllustrationBase64.isNotBlank()) {
+                                    TwinGeneratedIllustration(
+                                        imageBase64 = twinData.generatedIllustrationBase64,
+                                        modifier = Modifier.testTag("twin_generated_illustration")
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf("A", "B", "C", "D", "E").forEach { optKey ->
+                                        val optVal = twinData.options[optKey] ?: optKey
+                                        val hasPrintedOptions = twinData.croppedImagePath.isNotBlank() ||
+                                            twinData.imageBase64.isNotBlank()
+                                        val answerLabel = if (hasPrintedOptions) optKey else "$optKey) $optVal"
+                                        val isSelected = twinSelectedOption == optKey
+                                        val isCorrectOpt = isTwinAnswerRevealed && optKey == twinData.correctOption
+                                        val isWrongSelected = isTwinAnswerRevealed &&
+                                            isSelected && !isCorrectOpt
+                                        Surface(
+                                            onClick = {
+                                                if (!isTwinAnswerRevealed) twinSelectedOption = optKey
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("twin_answer_$optKey"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = when {
+                                                isCorrectOpt -> Color(0xFFDCFCE7)
+                                                isWrongSelected -> Color(0xFFFEE2E2)
+                                                isSelected -> Color(0xFFDBEAFE)
+                                                else -> Color(0xFFF8FAFC)
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isSelected || isCorrectOpt || isWrongSelected) 1.5.dp else 1.dp,
+                                                color = when {
+                                                    isCorrectOpt -> Color(0xFF16A34A)
+                                                    isWrongSelected -> Color(0xFFDC2626)
+                                                    isSelected -> Color(0xFF3475F5)
+                                                    else -> Color(0xFFE2E8F0)
+                                                }
+                                            )
+                                        ) {
+                                            if (hasPrintedOptions) {
+                                                Text(
+                                                    text = answerLabel,
+                                                    color = Color(0xFF1E293B),
+                                                    fontWeight = if (isSelected || isCorrectOpt) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                    fontSize = 13.5.sp,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                                )
+                                            } else {
+                                                TwinMathRichText(
+                                                    text = answerLabel,
+                                                    color = Color(0xFF1E293B),
+                                                    fontSize = 13.5.sp,
+                                                    lineHeight = 20.sp,
+                                                    fontWeight = if (isSelected || isCorrectOpt) FontWeight.Bold else FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (isTwinAnswerRevealed) {
+                                    val resolvedSolutionText = twinData.solutionExplanation.trim().ifBlank {
+                                        twinData.stepByStepCards
+                                            .map { it.trim() }
+                                            .filter { it.isNotBlank() }
+                                            .mapIndexed { idx, s -> "${idx + 1}. $s" }
+                                            .joinToString("\n")
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFFF0FDF4),
+                                        border = BorderStroke(1.dp, Color(0xFFBBF7D0)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 6.dp)
+                                            .testTag("twin_solution_panel")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Doğru Cevap: ${twinData.correctOption}",
+                                                color = Color(0xFF15803D),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 14.sp
+                                            )
+                                            if (resolvedSolutionText.isNotBlank()) {
+                                                TwinMathRichText(
+                                                    text = resolvedSolutionText,
+                                                    color = Color(0xFF166534),
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 19.sp
+                                                )
+                                            }
+                                            Surface(
+                                                onClick = onRegenerateTwin,
+                                                modifier = Modifier.testTag("generate_next_twin_btn"),
+                                                shape = RoundedCornerShape(50),
+                                                color = Color(0xFF1D4ED8)
+                                            ) {
+                                                Text(
+                                                    text = "Bir İkiz Daha",
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp)
+                                    .zIndex(30f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    onClick = { isTwinAnswerRevealed = !isTwinAnswerRevealed },
+                                    modifier = Modifier.testTag("reveal_twin_answer_btn"),
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFF3475F5),
+                                    shadowElevation = 3.dp
+                                ) {
+                                    Text(
+                                        text = if (isTwinAnswerRevealed) "Cevabı Gizle" else "Cevabı Göster",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -4316,528 +4806,154 @@ private fun FullScreenTwinQuestionComparisonView(
             .testTag("full_screen_twin_comparison")
     ) {
         if (!isTwinExpanded) {
-        // 1. Üst Beyaz Bar: Solda Geri Oku, Ortada Test Başlığı, Sağda "▸ Başarı Durumuna Git"
-        BookPageTopBar345(
-            testTitle = session.testItem.fullTitle.ifBlank { "${session.topicName} - Test 1" },
-            isReviewMode = true,
-            onBack = onBackToBookReview,
-            onFinishTest = {},
-            onOpenReportCard = onOpenReportCard
-        )
-
-        // 2. Üst Koyu Lacivert Çizim Barı (Üst Beyaz Barın Hemen Altında)
-        Box(modifier = Modifier.zIndex(40f)) {
-            BottomDarkNavyDrawingBar345(
-                viewMode = BoardViewMode.FULL_PAGE,
-                activeTool = activeTool,
-                isZoomMagnifierEnabled = false,
-                selectedStrokeSizeIndex = selectedStrokeSizeIndex,
-                penThickness = penThickness,
-                eraserMode = eraserMode,
-                eraserThickness = eraserThickness,
-                selectedPenColorHex = selectedPenColorHex,
-                elapsedSeconds = session.elapsedSeconds,
-                targetDurationSeconds = session.targetDurationSeconds,
-                onToggleViewMode = onBackToBookReview,
-                onSelectTool = onSelectTool,
-                onToggleZoom = {},
-                onSelectStrokeSize = onSelectStrokeSize,
-                onSelectPenThickness = onSelectPenThickness,
-                onSelectEraserMode = onSelectEraserMode,
-                onSelectEraserThickness = onSelectEraserThickness,
-                onSelectPenColor = onSelectPenColor,
-                onClearCanvas = {
-                    originalTwinStrokes = emptyList()
-                    twinStrokes = emptyList()
-                }
+            BookPageTopBar345(
+                testTitle = session.testItem.fullTitle.ifBlank { "${session.topicName} - Test 1" },
+                isReviewMode = true,
+                onBack = onBackToBookReview,
+                onFinishTest = {},
+                onOpenReportCard = onOpenReportCard
             )
-        }
 
-        }
-
-        // RTL places the twin card on the right while keeping each card's content LTR.
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(
-                        horizontal = if (isTwinExpanded) 0.dp else 16.dp,
-                        vertical = if (isTwinExpanded) 0.dp else 12.dp
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(if (isTwinExpanded) 0.dp else 16.dp)
-            ) {
-            // İkiz kartı sağda, Test Sorusu kartı solda yer alır.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            ) {
-                Surface(
-                    shape = if (isTwinExpanded) RoundedCornerShape(0.dp)
-                        else RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-                    color = Color(0xFFF59E0B)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                            .padding(start = 18.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (isTwinExpanded) "İkiz Sorusu • Tam Ekran" else "İkiz Sorusu",
-                            color = Color(0xFF422006),
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp
-                        )
-                        IconButton(
-                            onClick = { isTwinExpanded = !isTwinExpanded },
-                            modifier = Modifier.testTag("twin_fullscreen_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (isTwinExpanded) Icons.Filled.Minimize
-                                    else Icons.Filled.Maximize,
-                                contentDescription = if (isTwinExpanded) "İkiz soruyu küçült"
-                                    else "İkiz soruyu tam ekran büyüt",
-                                tint = Color(0xFF422006),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+            Box(modifier = Modifier.zIndex(40f)) {
+                BottomDarkNavyDrawingBar345(
+                    viewMode = BoardViewMode.FULL_PAGE,
+                    activeTool = activeTool,
+                    isZoomMagnifierEnabled = false,
+                    selectedStrokeSizeIndex = selectedStrokeSizeIndex,
+                    penThickness = penThickness,
+                    eraserMode = eraserMode,
+                    eraserThickness = eraserThickness,
+                    selectedPenColorHex = selectedPenColorHex,
+                    elapsedSeconds = session.elapsedSeconds,
+                    targetDurationSeconds = session.targetDurationSeconds,
+                    onToggleViewMode = onBackToBookReview,
+                    onSelectTool = onSelectTool,
+                    onToggleZoom = {},
+                    onSelectStrokeSize = onSelectStrokeSize,
+                    onSelectPenThickness = onSelectPenThickness,
+                    onSelectEraserMode = onSelectEraserMode,
+                    onSelectEraserThickness = onSelectEraserThickness,
+                    onSelectPenColor = onSelectPenColor,
+                    onClearCanvas = {
+                        originalTwinStrokes = emptyList()
+                        twinStrokes = emptyList()
                     }
-                }
+                )
+            }
+        }
 
-                Surface(
-                    shape = RoundedCornerShape(topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp),
-                    color = Color.White,
-                    border = BorderStroke(if (isTwinExpanded) 2.5.dp else 1.5.dp, Color(0xFFF59E0B)),
-                    shadowElevation = 2.dp,
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            val isWideScreen = maxWidth >= 680.dp
+            if (isTwinExpanded) {
+                twinQuestionCard(
+                    Modifier
+                        .fillMaxSize()
+                        .testTag("twin_studio_question_pane")
+                )
+            } else if (isWideScreen) {
+                // Tablet / Wide: Test Sorusu on the LEFT, İkiz Sorusu on the RIGHT (clean natural LTR order)
+                Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        if (isLoadingTwin || twinData == null) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                CircularProgressIndicator(color = Color(0xFFEA580C))
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Text(
-                                    text = "${originalQuestion.topicHeader} sorusunun birebir çözüm kalıbı analiz edilip yeni verilerle doğrulanıyor...",
-                                    color = Color(0xFF475569),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        } else if (twinData.errorMessage != null) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(22.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = twinData.errorMessage,
-                                    color = Color(0xFFB91C1C),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.testTag("twin_generation_error")
-                                )
-                                Spacer(Modifier.height(18.dp))
-                                Surface(
-                                    onClick = onRegenerateTwin,
-                                    modifier = Modifier.testTag("retry_twin_generation_btn"),
-                                    shape = RoundedCornerShape(50),
-                                    color = Color(0xFF1D4ED8)
-                                ) {
-                                    Text(
-                                        text = "Yeniden İkiz Oluştur",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    if (twinData.sourceDescription.isNotBlank()) {
-                                        Text(
-                                            text = twinData.sourceDescription,
-                                            color = Color(0xFF64748B),
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.testTag("twin_question_provenance")
-                                        )
-                                    }
-                                    if (twinBitmap != null) {
-                                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                            val aspect = twinBitmap.width.toFloat() /
-                                                twinBitmap.height.toFloat().coerceAtLeast(1f)
-                                            Image(
-                                                bitmap = twinBitmap.asImageBitmap(),
-                                                contentDescription = "Doğrulanmış farklı ikiz soru",
-                                                contentScale = ContentScale.Fit,
-                                                alignment = Alignment.TopStart,
-                                                modifier = Modifier.fillMaxWidth().aspectRatio(aspect)
-                                                    .testTag("verified_twin_question_image")
-                                            )
-                                        }
-                                    } else if (twinData.croppedImagePath.isNotBlank() ||
-                                        twinData.imageBase64.isNotBlank()) {
-                                        CircularProgressIndicator(
-                                            color = Color(0xFFEA580C),
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        Text("Kaynak soru görseli açılıyor...", fontSize = 12.sp)
-                                    } else if (twinData.questionStem.isNotBlank()) {
-                                        Text(
-                                            text = twinData.questionStem,
-                                            color = Color(0xFF1E293B),
-                                            fontSize = 14.5.sp,
-                                            lineHeight = 21.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                    if (twinData.diagramJson.isNotBlank()) {
-                                        TwinDiagramCanvas(
-                                            diagramJson = twinData.diagramJson,
-                                            modifier = Modifier.testTag("twin_generated_diagram")
-                                        )
-                                    }
-                                    if (twinData.generatedIllustrationBase64.isNotBlank()) {
-                                        TwinGeneratedIllustration(
-                                            imageBase64 = twinData.generatedIllustrationBase64,
-                                            modifier = Modifier.testTag("twin_generated_illustration")
-                                        )
-                                    }
-                                    Text(
-                                        text = "Cevabını işaretle; ardından kontrol et.",
-                                        color = Color(0xFF64748B),
-                                        fontSize = 12.sp
-                                    )
-
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        listOf("A", "B", "C", "D", "E").forEach { optKey ->
-                                            val optVal = twinData.options[optKey] ?: optKey
-                                            val hasPrintedOptions = twinData.croppedImagePath.isNotBlank() ||
-                                                twinData.imageBase64.isNotBlank()
-                                            val answerLabel = if (hasPrintedOptions) optKey else "$optKey) $optVal"
-                                            val isSelected = twinSelectedOption == optKey
-                                            val isCorrectOpt = isTwinAnswerRevealed && optKey == twinData.correctOption
-                                            val isWrongSelected = isTwinAnswerRevealed &&
-                                                isSelected && !isCorrectOpt
-                                            Surface(
-                                                onClick = {
-                                                    if (!isTwinAnswerRevealed) twinSelectedOption = optKey
-                                                },
-                                                modifier = Modifier.fillMaxWidth().testTag("twin_answer_$optKey"),
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = when {
-                                                    isCorrectOpt -> Color(0xFFDCFCE7)
-                                                    isWrongSelected -> Color(0xFFFEE2E2)
-                                                    isSelected -> Color(0xFFDBEAFE)
-                                                    else -> Color.Transparent
-                                                },
-                                                border = if (isSelected || isCorrectOpt) {
-                                                    BorderStroke(
-                                                        1.dp,
-                                                        when {
-                                                            isCorrectOpt -> Color(0xFF16A34A)
-                                                            isWrongSelected -> Color(0xFFDC2626)
-                                                            else -> Color(0xFF3475F5)
-                                                        }
-                                                    )
-                                                } else null
-                                            ) {
-                                                Text(
-                                                    text = answerLabel,
-                                                    color = Color(0xFF1E293B),
-                                                    fontWeight = if (isSelected || isCorrectOpt) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                                    fontSize = 13.sp,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (isTwinAnswerRevealed) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = Color(0xFFF0FDF4),
-                                            border = BorderStroke(1.dp, Color(0xFFBBF7D0)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 8.dp)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(14.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text(
-                                                    text = when {
-                                                        twinSelectedOption == null -> "Cevap anahtarı"
-                                                        twinSelectedOption == twinData.correctOption -> "Doğru! Kazanımı pekiştirdin."
-                                                        else -> "Bu soruyu tekrar incele."
-                                                    },
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF166534),
-                                                    fontSize = 12.sp
-                                                )
-                                                Text(
-                                                    text = "Doğru Cevap: ${twinData.correctOption}",
-                                                    color = Color(0xFF15803D),
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 13.5.sp
-                                                )
-                                                Text(
-                                                    text = twinData.solutionExplanation,
-                                                    color = Color(0xFF166534),
-                                                    fontSize = 12.5.sp,
-                                                    lineHeight = 18.sp
-                                                )
-                                                Surface(
-                                                    onClick = onRegenerateTwin,
-                                                    modifier = Modifier.testTag("generate_next_twin_btn"),
-                                                    shape = RoundedCornerShape(50),
-                                                    color = Color(0xFF1D4ED8)
-                                                ) {
-                                                    Text(
-                                                        text = "Bir İkiz Daha",
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.padding(
-                                                            horizontal = 16.dp, vertical = 9.dp
-                                                        )
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 10.dp)
-                                        .zIndex(30f),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Surface(
-                                        onClick = { isTwinAnswerRevealed = !isTwinAnswerRevealed },
-                                        modifier = Modifier.testTag("reveal_twin_answer_btn"),
-                                        shape = RoundedCornerShape(50),
-                                        color = Color(0xFF3475F5),
-                                        shadowElevation = 3.dp
-                                    ) {
-                                        Text(
-                                            text = if (isTwinAnswerRevealed) "Cevabı Gizle" else "Cevabı Göster",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 14.sp,
-                                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 10.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        TwinQuestionInkCanvas(
-                            strokes = twinStrokes,
-                            onStrokesChange = { twinStrokes = it },
-                            activeTool = activeTool,
-                            selectedStrokeSizeIndex = selectedStrokeSizeIndex,
-                            penThickness = penThickness,
-                            eraserMode = eraserMode,
-                            eraserThickness = eraserThickness,
-                            selectedPenColorHex = selectedPenColorHex
-                        )
-                    }
-                }
-            }
-            }
-
-            if (!isTwinExpanded) {
-            // Test kartı, RTL düzeni nedeniyle sol tarafta.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-                    color = Color(0xFF1E1B4B)
-                ) {
-                    Text(
-                        text = "Test Sorusu",
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.5.sp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                    sourceQuestionCard(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("twin_source_question_pane")
+                    )
+                    twinQuestionCard(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("twin_studio_question_pane")
                     )
                 }
-
-                Surface(
-                    shape = RoundedCornerShape(topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.5.dp, Color(0xFF475569)),
-                    shadowElevation = 2.dp,
+            } else {
+                // Phone / Narrow: Crisp 2-pill toggle so each card uses 100% readable full width
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Column(
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFFE2E8F0),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("twin_phone_tab_switcher")
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Box(
+                            val isTwinSelected = phoneSelectedTab == 0
+                            Surface(
+                                onClick = { phoneSelectedTab = 0 },
+                                shape = RoundedCornerShape(50),
+                                color = if (isTwinSelected) Color.White else Color.Transparent,
+                                shadowElevation = if (isTwinSelected) 2.dp else 0.dp,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxWidth()
-                                    .verticalScroll(rememberScrollState()),
-                                contentAlignment = Alignment.TopStart
+                                    .semantics { selected = isTwinSelected }
+                                    .testTag("twin_phone_tab_twin")
                             ) {
-                                if (originalBitmap != null) {
-                                    val aspect = originalBitmap.width.toFloat() /
-                                        originalBitmap.height.toFloat().coerceAtLeast(1f)
-                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                        // In the comparison screen the source
-                                        // crop previously stopped at 300dp even
-                                        // on wide tablets: it looked miniature.
-                                        // Fit the complete source to the card,
-                                        // then allow vertical scrolling naturally.
-                                        Image(
-                                            bitmap = originalBitmap.asImageBitmap(),
-                                            contentDescription = "Orijinal Test Sorusu",
-                                            contentScale = ContentScale.Fit,
-                                            alignment = Alignment.TopStart,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(aspect)
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = originalQuestion.stemTop.ifBlank { "${originalQuestion.number}. Soru" },
-                                        color = Color(0xFF1E293B),
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp
-                                    )
-                                }
+                                Text(
+                                    text = "İkiz Sorusu",
+                                    color = if (isTwinSelected) Color(0xFF92400E) else Color(0xFF475569),
+                                    fontWeight = if (isTwinSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
                             }
-
-                            Row(
+                            Surface(
+                                onClick = { phoneSelectedTab = 1 },
+                                shape = RoundedCornerShape(50),
+                                color = if (!isTwinSelected) Color.White else Color.Transparent,
+                                shadowElevation = if (!isTwinSelected) 2.dp else 0.dp,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .weight(1f)
+                                    .semantics { selected = !isTwinSelected }
+                                    .testTag("twin_phone_tab_source")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Doğru Cevap:",
-                                        color = Color(0xFF334155),
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp
-                                    )
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (originalQuestion.answerKeyVerified) Color(0xFF15803D) else Color(0xFFB45309),
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = if (originalQuestion.answerKeyVerified) originalQuestion.correctOption else "?",
-                                                color = Color.White,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 14.sp
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Senin Cevabın:",
-                                        color = Color(0xFF334155),
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp
-                                    )
-                                    val hasStudentAns = !studentAnswer.isNullOrBlank()
-                                    val isStudentRight = originalQuestion.answerKeyVerified && studentAnswer == originalQuestion.correctOption
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = when {
-                                            !hasStudentAns -> Color.White
-                                            isStudentRight -> Color(0xFF15803D)
-                                            !originalQuestion.answerKeyVerified -> Color(0xFFB45309)
-                                            else -> Color(0xFFDC2626)
-                                        },
-                                        border = BorderStroke(
-                                            1.2.dp,
-                                            if (!hasStudentAns) Color(0xFFCBD5E1) else Color.Transparent
-                                        ),
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = studentAnswer?.ifBlank { "-" } ?: "-",
-                                                color = if (!hasStudentAns) Color(0xFF64748B) else Color.White,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 14.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                                }
-                        TwinQuestionInkCanvas(
-                            strokes = originalTwinStrokes,
-                            onStrokesChange = { originalTwinStrokes = it },
-                            activeTool = activeTool,
-                            selectedStrokeSizeIndex = selectedStrokeSizeIndex,
-                            penThickness = penThickness,
-                            eraserMode = eraserMode,
-                            eraserThickness = eraserThickness,
-                            selectedPenColorHex = selectedPenColorHex
-                        )
+                                Text(
+                                    text = "Test Sorusu",
+                                    color = if (!isTwinSelected) Color(0xFF1E1B4B) else Color(0xFF475569),
+                                    fontWeight = if (!isTwinSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
                             }
                         }
                     }
+
+                    if (phoneSelectedTab == 0) {
+                        twinQuestionCard(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .testTag("twin_studio_question_pane")
+                        )
+                    } else {
+                        sourceQuestionCard(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .testTag("twin_source_question_pane")
+                        )
+                    }
                 }
-            }
             }
         }
     }
@@ -5537,7 +5653,8 @@ private fun TwinQuestionInkCanvas(
     penThickness: Float = 35f,
     eraserMode: EraserMode = EraserMode.STROKE,
     eraserThickness: Float = 42f,
-    selectedPenColorHex: Long
+    selectedPenColorHex: Long,
+    content: @Composable BoxScope.() -> Unit
 ) {
     val livePath = remember { Path() }
     val livePoints = remember { mutableListOf<Offset>() }
@@ -5551,68 +5668,97 @@ private fun TwinQuestionInkCanvas(
         activeTool == DrawingTool.SMART_SHAPE ||
         activeTool == DrawingTool.ERASER
 
-    Canvas(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .then(
                 if (canDraw) {
-                    Modifier.pointerInput(activeTool, penThickness, eraserMode, eraserThickness, selectedStrokeSizeIndex, selectedPenColorHex) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val isStylus = down.type == PointerType.Stylus
-                            if (!isStylus) return@awaitEachGesture
-                            down.consume()
+                    Modifier.pointerInput(
+                        activeTool,
+                        penThickness,
+                        eraserMode,
+                        eraserThickness,
+                        selectedStrokeSizeIndex,
+                        selectedPenColorHex
+                    ) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val downEvent = awaitPointerEvent(PointerEventPass.Initial)
+                                val stylusDown = downEvent.changes.firstOrNull {
+                                    it.pressed && !it.previousPressed &&
+                                        it.type == PointerType.Stylus && !it.isConsumed
+                                } ?: continue
 
-                            livePoints.clear()
-                            livePoints.add(down.position)
-                            livePath.reset()
-                            livePath.moveTo(down.position.x, down.position.y)
-                            livePath.lineTo(down.position.x + 0.1f, down.position.y + 0.1f)
-                            drawTick.intValue++
+                                stylusDown.consume()
+                                downEvent.changes.filter { it.type == PointerType.Touch }
+                                    .forEach { it.consume() }
 
-                            var previousPoint = down.position
-                            drag(down.id) { change ->
-                                change.consume()
-                                val currentPoint = change.position
-                                livePoints.add(currentPoint)
-                                val midpointX = (previousPoint.x + currentPoint.x) * 0.5f
-                                val midpointY = (previousPoint.y + currentPoint.y) * 0.5f
-                                livePath.quadraticTo(previousPoint.x, previousPoint.y, midpointX, midpointY)
-                                previousPoint = currentPoint
+                                val activeId = stylusDown.id
+                                livePoints.clear()
+                                livePoints.add(stylusDown.position)
+                                livePath.reset()
+                                livePath.moveTo(stylusDown.position.x, stylusDown.position.y)
+                                livePath.lineTo(stylusDown.position.x + 0.1f, stylusDown.position.y + 0.1f)
                                 drawTick.intValue++
-                            }
 
-                            if (livePoints.isNotEmpty()) {
-                                val isEraser = activeTool == DrawingTool.ERASER
-                                val isHighlighter = activeTool == DrawingTool.HIGHLIGHTER
-                                if (isEraser && eraserMode == EraserMode.STROKE) {
-                                    val ptsSnapshot = livePoints.toList()
-                                    val remaining = latestStrokes.filterNot { s ->
-                                        !s.isEraser && doesEraserTouchStroke(s, ptsSnapshot, eraserWidth)
+                                var previousPoint = stylusDown.position
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        event.changes.filter { it.type == PointerType.Touch }
+                                            .forEach { it.consume() }
+                                        val active = event.changes.firstOrNull { it.id == activeId }
+                                            ?: break
+                                        val currentPoint = active.position
+                                        if ((currentPoint - previousPoint).getDistance() >= 0.5f) {
+                                            livePoints.add(currentPoint)
+                                            val midpointX = (previousPoint.x + currentPoint.x) * 0.5f
+                                            val midpointY = (previousPoint.y + currentPoint.y) * 0.5f
+                                            livePath.quadraticTo(
+                                                previousPoint.x,
+                                                previousPoint.y,
+                                                midpointX,
+                                                midpointY
+                                            )
+                                            previousPoint = currentPoint
+                                            drawTick.intValue++
+                                        }
+                                        if (!active.pressed) break
+                                        active.consume()
                                     }
-                                    onStrokesChange(if (remaining.any { !it.isEraser }) remaining else emptyList())
-                                } else {
-                                    onStrokesChange(
-                                        latestStrokes + DrawStroke(
-                                            points = livePoints.toList(),
-                                            colorHex = if (isEraser) 0x00000000L else selectedPenColorHex,
-                                            strokeWidthPx = when {
-                                                isEraser -> eraserWidth
-                                                isHighlighter -> highlighterWidth
-                                                else -> strokeWidth
-                                            },
-                                            isSmartShape = activeTool == DrawingTool.SMART_SHAPE,
-                                            isEraser = isEraser,
-                                            isHighlighter = isHighlighter
-                                        )
-                                    )
+
+                                    if (livePoints.isNotEmpty()) {
+                                        val isEraser = activeTool == DrawingTool.ERASER
+                                        val isHighlighter = activeTool == DrawingTool.HIGHLIGHTER
+                                        if (isEraser && eraserMode == EraserMode.STROKE) {
+                                            val ptsSnapshot = livePoints.toList()
+                                            val remaining = latestStrokes.filterNot { s ->
+                                                !s.isEraser && doesEraserTouchStroke(s, ptsSnapshot, eraserWidth)
+                                            }
+                                            onStrokesChange(if (remaining.any { !it.isEraser }) remaining else emptyList())
+                                        } else {
+                                            onStrokesChange(
+                                                latestStrokes + DrawStroke(
+                                                    points = livePoints.toList(),
+                                                    colorHex = if (isEraser) 0x00000000L else selectedPenColorHex,
+                                                    strokeWidthPx = when {
+                                                        isEraser -> eraserWidth
+                                                        isHighlighter -> highlighterWidth
+                                                        else -> strokeWidth
+                                                    },
+                                                    isSmartShape = activeTool == DrawingTool.SMART_SHAPE,
+                                                    isEraser = isEraser,
+                                                    isHighlighter = isHighlighter
+                                                )
+                                            )
+                                        }
+                                    }
+                                } finally {
+                                    livePoints.clear()
+                                    livePath.reset()
+                                    drawTick.intValue++
                                 }
                             }
-
-                            livePoints.clear()
-                            livePath.reset()
-                            drawTick.intValue++
                         }
                     }
                 } else {
@@ -5620,56 +5766,64 @@ private fun TwinQuestionInkCanvas(
                 }
             )
     ) {
-        val tick = drawTick.intValue
-        val hidingStrokeEraser = activeTool == DrawingTool.ERASER &&
-            eraserMode == EraserMode.STROKE &&
-            livePoints.isNotEmpty()
-        strokes.forEach { s ->
-            if (!hidingStrokeEraser || s.isEraser || !doesEraserTouchStroke(s, livePoints, eraserWidth)) {
-                drawSmoothStroke(s)
+        content()
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        ) {
+            val tick = drawTick.intValue
+            val hidingStrokeEraser = activeTool == DrawingTool.ERASER &&
+                eraserMode == EraserMode.STROKE &&
+                livePoints.isNotEmpty()
+            strokes.forEach { s ->
+                if (!hidingStrokeEraser || s.isEraser || !doesEraserTouchStroke(s, livePoints, eraserWidth)) {
+                    drawSmoothStroke(s)
+                }
             }
-        }
-        if (tick >= 0 && livePoints.isNotEmpty()) {
-            val isEraser = activeTool == DrawingTool.ERASER
-            val isHighlighter = activeTool == DrawingTool.HIGHLIGHTER
-            if (isEraser && eraserMode == EraserMode.STROKE) {
-                drawCircle(
-                    color = Color(0xFF3475F5).copy(alpha = 0.85f),
-                    radius = eraserWidth / 2f,
-                    center = livePoints.last(),
-                    style = Stroke(width = 1.5.dp.toPx())
-                )
-            } else {
-                val liveWidth = when {
-                    isEraser -> eraserWidth
-                    isHighlighter -> highlighterWidth
-                    else -> strokeWidth
-                }
-                val liveColor = when {
-                    isEraser -> Color.Transparent
-                    isHighlighter -> Color(selectedPenColorHex).copy(alpha = 0.36f)
-                    else -> Color(selectedPenColorHex)
-                }
-                val liveBlend = if (isEraser) BlendMode.Clear else BlendMode.SrcOver
-                if (livePoints.size == 1) {
+            if (tick >= 0 && livePoints.isNotEmpty()) {
+                val isEraser = activeTool == DrawingTool.ERASER
+                val isHighlighter = activeTool == DrawingTool.HIGHLIGHTER
+                if (isEraser && eraserMode == EraserMode.STROKE) {
                     drawCircle(
-                        color = liveColor,
-                        radius = liveWidth / 2f,
-                        center = livePoints.first(),
-                        blendMode = liveBlend
+                        color = Color(0xFF3475F5).copy(alpha = 0.85f),
+                        radius = eraserWidth / 2f,
+                        center = livePoints.last(),
+                        style = Stroke(width = 1.5.dp.toPx())
                     )
                 } else {
-                    val smoothPath = buildSmoothInkPath(livePoints, activeTool == DrawingTool.SMART_SHAPE)
-                    drawPath(
-                        path = smoothPath,
-                        color = liveColor,
-                        style = Stroke(
-                            width = liveWidth,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        ),
-                        blendMode = liveBlend
-                    )
+                    val liveWidth = when {
+                        isEraser -> eraserWidth
+                        isHighlighter -> highlighterWidth
+                        else -> strokeWidth
+                    }
+                    val liveColor = when {
+                        isEraser -> Color.Transparent
+                        isHighlighter -> Color(selectedPenColorHex).copy(alpha = 0.36f)
+                        else -> Color(selectedPenColorHex)
+                    }
+                    val liveBlend = if (isEraser) BlendMode.Clear else BlendMode.SrcOver
+                    if (livePoints.size == 1) {
+                        drawCircle(
+                            color = liveColor,
+                            radius = liveWidth / 2f,
+                            center = livePoints.first(),
+                            blendMode = liveBlend
+                        )
+                    } else {
+                        val smoothPath = buildSmoothInkPath(livePoints, activeTool == DrawingTool.SMART_SHAPE)
+                        drawPath(
+                            path = smoothPath,
+                            color = liveColor,
+                            style = Stroke(
+                                width = liveWidth,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            ),
+                            blendMode = liveBlend
+                        )
+                    }
                 }
             }
         }

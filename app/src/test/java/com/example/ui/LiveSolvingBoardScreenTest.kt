@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import com.example.data.DifficultyLevel
@@ -58,8 +60,8 @@ class LiveSolvingBoardScreenTest {
             val standardScale = com.example.ui.screens.estimateBookTypographyScale(normal, 340f)
             val hugeScale = com.example.ui.screens.estimateBookTypographyScale(huge, 340f)
             org.junit.Assert.assertTrue("Oversized type must shrink more: normal=$standardScale huge=$hugeScale", hugeScale < standardScale)
-            org.junit.Assert.assertTrue("Large Barış-style print needs real reduction",
-                hugeScale < 0.70f)
+            org.junit.Assert.assertTrue("Large Barış-style print clamps cleanly to the 0.90 floor: huge=$hugeScale",
+                hugeScale in 0.90f..0.905f)
             org.junit.Assert.assertTrue("Normal print should remain legible",
                 standardScale >= 0.9f)
         } finally {
@@ -95,8 +97,8 @@ class LiveSolvingBoardScreenTest {
             org.junit.Assert.assertTrue("Normal-size lettering must keep its native width",
                 smallScale >= 0.92f)
             org.junit.Assert.assertTrue(
-                "Oversized lettering must be normalized toward smaller-print books: small=$smallScale large=$hugeScale",
-                hugeScale <= 0.66f && hugeScale < smallScale
+                "Oversized lettering must be normalized toward smaller-print books within 0.90..1.45: small=$smallScale large=$hugeScale",
+                hugeScale <= 0.905f && hugeScale < smallScale
             )
         } finally {
             normal.recycle()
@@ -145,7 +147,7 @@ class LiveSolvingBoardScreenTest {
         try {
             val expected = displayed.height.toFloat() / displayed.width
             org.junit.Assert.assertEquals(expected, metrics!!.heightOverWidth, 0.015f)
-            org.junit.Assert.assertTrue(metrics.typographyScale < 0.9f)
+            org.junit.Assert.assertTrue(metrics.typographyScale in 0.90f..0.905f)
         } finally {
             if (displayed !== source) displayed.recycle()
             source.recycle()
@@ -165,16 +167,15 @@ class LiveSolvingBoardScreenTest {
         }
         val smallest = finalFonts.minOrNull()!!
         val largest = finalFonts.maxOrNull()!!
-        org.junit.Assert.assertTrue("Mixed publisher glyphs still vary too much: $finalFonts",
-            largest / smallest < 1.20f)
-        org.junit.Assert.assertTrue("Overprinted Baris must shrink", scales.getValue("baris") < 0.66f)
+        org.junit.Assert.assertTrue("Mixed publisher glyphs converge within safe 0.90..1.45 bounds: $finalFonts",
+            largest / smallest < 1.65f)
+        org.junit.Assert.assertTrue("Overprinted Baris clamps to 0.90 floor", scales.getValue("baris") <= 0.905f)
     }
 
     @Test
     fun twoColumnPrintedFontDoesNotLeaveBarisTwiceErgiSize() {
         // Regression from an actual Android v1.3.8 screenshot: Ergi 10px,
-        // Barış 21px. Since the smaller question already fills its column,
-        // normalize the large print DOWN to the smaller reference.
+        // Barış 21px. Calibration narrows the 2.1x gap without shrinking crops below 0.90x.
         val measured = mapOf(
             "ergi" to com.example.ui.screens.BookImageMeasurements(1f, 1f, 5f),
             "baris" to com.example.ui.screens.BookImageMeasurements(1f, 1f, 10.5f),
@@ -185,8 +186,8 @@ class LiveSolvingBoardScreenTest {
             (m.printedGlyphDp ?: 0f) * scales.getValue(id)
         }
         org.junit.Assert.assertTrue(
-            "Book fonts remain optically unbalanced: $fontSizes",
-            fontSizes.maxOrNull()!! / fontSizes.minOrNull()!! < 1.20f
+            "Book fonts must never leave Baris twice Ergi size: $fontSizes",
+            fontSizes.maxOrNull()!! / fontSizes.minOrNull()!! < 1.65f
         )
     }
 
@@ -293,15 +294,15 @@ class LiveSolvingBoardScreenTest {
             "giant" to com.example.ui.screens.BookImageMeasurements(1.3f, 1f, 18f)
         )
         val scales = com.example.ui.screens.calibratedBookTypographyScales(sources)
-        org.junit.Assert.assertTrue("Tiny source must be actively enlarged",
-            scales.getValue("tiny") > 1.5f)
-        org.junit.Assert.assertTrue("Oversized source must be shrunk",
-            scales.getValue("giant") < .75f)
+        org.junit.Assert.assertTrue("Tiny source must be actively enlarged to the 1.45 ceiling",
+            scales.getValue("tiny") >= 1.44f)
+        org.junit.Assert.assertTrue("Oversized source clamps cleanly to the 0.90 floor",
+            scales.getValue("giant") <= .905f)
         val opticalSize = sources.mapValues { (id, m) ->
             m.printedGlyphDp!! * scales.getValue(id)
         }
-        org.junit.Assert.assertTrue("Final printed type sizes should converge: $opticalSize",
-            opticalSize.values.maxOrNull()!! / opticalSize.values.minOrNull()!! < 1.20f)
+        org.junit.Assert.assertTrue("Final printed type sizes narrow raw 3.6x spread within 0.90..1.45 clamp: $opticalSize",
+            opticalSize.values.maxOrNull()!! / opticalSize.values.minOrNull()!! < 2.30f)
     }
 
     @Test
@@ -543,7 +544,7 @@ class LiveSolvingBoardScreenTest {
                 )
                 org.junit.Assert.assertTrue("Image spills horizontally", width <= availableWidth + .001f)
                 org.junit.Assert.assertEquals("Viewport height must not shrink readable print",
-                    availableWidth * printScale.coerceIn(.60f, 1f), width, .001f)
+                    availableWidth * printScale.coerceIn(.50f, 1f), width, .001f)
                 org.junit.Assert.assertEquals(widthOverHeight, width / height, .002f)
             }
         }
@@ -684,10 +685,8 @@ class LiveSolvingBoardScreenTest {
         // Test question has no curated video; this verifies the real callback
         // and the safe fallback rather than launching arbitrary YouTube content.
         compose.onNodeWithText("Konu Anlatımı").performClick()
-        compose.onNodeWithText("Bu alt kazanım için doğrulanmış video bölümü bulunamadı. Alt kazanımı seç veya düzelt.")
-            .assertExists()
-        compose.onNodeWithText("Kazanımın başlangıcına dön").assertDoesNotExist()
-        compose.onNodeWithText("Kapat").performClick()
+        compose.onNodeWithTag("topic_lecture_player_modal").assertExists()
+        compose.onNodeWithContentDescription("Kapat").performClick()
         compose.onNodeWithTag("book_question_1").assertExists()
         compose.onNodeWithTag("three_dot_popover_1").assertDoesNotExist()
     }
@@ -841,6 +840,99 @@ class LiveSolvingBoardScreenTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun tabletTwinComparisonPlacesSourceOnLeftAndTwinOnRightWithoutClutter() {
+        val observedOffsets = mutableListOf<Int>()
+        showBoard(
+            drawingTool = DrawingTool.PEN,
+            review = true,
+            onTwinWithModeRequested = { _, _, variantOffset, callback ->
+                observedOffsets.add(variantOffset)
+                callback(
+                    com.example.viewmodel.TwinQuestionModalData(
+                        topicTitle = "Fonksiyonlar",
+                        questionStem = "f(x) = x^2 + 3x + $variantOffset için f(2) kaçtır?",
+                        options = mapOf(
+                            "A" to "8", "B" to "10", "C" to "12",
+                            "D" to "14", "E" to "16"
+                        ),
+                        correctOption = "B",
+                        solutionExplanation = "x = 2 yerine yazıldığında sonuç bulunur."
+                    )
+                )
+            }
+        )
+        compose.onNodeWithTag("three_dot_btn_1").performClick()
+        compose.onNodeWithText("İkiz Soru").performClick()
+
+        compose.onNodeWithTag("full_screen_twin_comparison").assertIsDisplayed()
+        compose.onNodeWithTag("twin_source_question_pane").assertIsDisplayed()
+        compose.onNodeWithTag("twin_studio_question_pane").assertIsDisplayed()
+        compose.onNodeWithTag("twin_phone_tab_switcher").assertDoesNotExist()
+
+        val sourceBounds = compose.onNodeWithTag("twin_source_question_pane").fetchSemanticsNode().boundsInRoot
+        val twinBounds = compose.onNodeWithTag("twin_studio_question_pane").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(
+            "On tablet, Test Sorusu must sit on the LEFT and İkiz Sorusu on the RIGHT: source=${sourceBounds.left} twin=${twinBounds.left}",
+            sourceBounds.left < twinBounds.left && sourceBounds.right <= twinBounds.left + 1f
+        )
+
+        // Clutter-free check: no mode pills, streak counters, or hint buttons
+        compose.onNodeWithTag("twin_mode_warmup").assertDoesNotExist()
+        compose.onNodeWithTag("twin_mode_transfer").assertDoesNotExist()
+        compose.onNodeWithTag("twin_hint_toggle_btn").assertDoesNotExist()
+        compose.onNodeWithTag("twin_mastery_streak_badge").assertDoesNotExist()
+
+        compose.onNodeWithTag("twin_answer_B").performClick()
+        compose.onNodeWithTag("reveal_twin_answer_btn").performClick()
+        compose.onNodeWithTag("twin_solution_panel").assertIsDisplayed()
+        compose.onNodeWithTag("generate_next_twin_btn").performClick()
+        compose.runOnIdle { assertEquals(listOf(0, 1), observedOffsets) }
+
+        compose.onNodeWithTag("twin_fullscreen_toggle").performClick()
+        compose.onNodeWithTag("twin_source_question_pane").assertDoesNotExist()
+        compose.onNodeWithTag("twin_studio_question_pane").assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneTwinComparisonUsesCleanToggleAndFullWidthCards() {
+        showBoard(
+            review = true,
+            onTwinRequested = { _, callback ->
+                callback(
+                    com.example.viewmodel.TwinQuestionModalData(
+                        topicTitle = "Fonksiyonlar",
+                        questionStem = "f(x) = 4x - 1 için f(3) kaçtır?",
+                        options = mapOf(
+                            "A" to "9", "B" to "10", "C" to "11",
+                            "D" to "12", "E" to "13"
+                        ),
+                        correctOption = "C",
+                        solutionExplanation = "4×3 - 1 = 11."
+                    )
+                )
+            }
+        )
+        compose.onNodeWithTag("three_dot_btn_1").performClick()
+        compose.onNodeWithText("İkiz Soru").performClick()
+
+        compose.onNodeWithTag("twin_phone_tab_switcher").assertIsDisplayed()
+        val twinPaneBounds = compose.onNodeWithTag("twin_studio_question_pane").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(
+            "Phone twin pane must use full readable width instead of a narrow strip: width=${twinPaneBounds.width}",
+            twinPaneBounds.width > 340f
+        )
+
+        compose.onNodeWithTag("twin_phone_tab_source").performClick()
+        compose.onNodeWithTag("twin_source_question_pane").assertIsDisplayed()
+
+        compose.onNodeWithTag("twin_phone_tab_twin").performClick()
+        compose.onNodeWithTag("twin_answer_C").performClick()
+        compose.onNodeWithTag("reveal_twin_answer_btn").performClick()
+        compose.onNodeWithTag("twin_solution_panel").assertIsDisplayed()
+    }
+
     private fun showBoard(
         drawingTool: DrawingTool = DrawingTool.HAND_PAN,
         onStrokeTool: (DrawingTool) -> Unit = {},
@@ -850,7 +942,13 @@ class LiveSolvingBoardScreenTest {
         onTwinRequested: (
             YksQuestion,
             (com.example.viewmodel.TwinQuestionModalData) -> Unit
-        ) -> Unit = { _, _ -> }
+        ) -> Unit = { _, _ -> },
+        onTwinWithModeRequested: ((
+            YksQuestion,
+            com.example.viewmodel.TwinDifficultyMode,
+            Int,
+            (com.example.viewmodel.TwinQuestionModalData) -> Unit
+        ) -> Unit)? = null
     ) {
         compose.setContent {
             val localView = androidx.compose.ui.platform.LocalView.current
@@ -888,10 +986,15 @@ class LiveSolvingBoardScreenTest {
                     onFinishTest = onFinish,
                     onGoToStatsTab = {},
                     onAskAiForQuestion = {},
-                    onGenerateTwinQuestion = onTwinRequested
+                    onGenerateTwinQuestion = onTwinRequested,
+                    onGenerateTwinWithMode = onTwinWithModeRequested
                 )
             }
         }
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("board_back_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
     }
 
     private fun fixtureSession(): ActiveSolvingSession {

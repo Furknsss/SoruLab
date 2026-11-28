@@ -25,6 +25,15 @@ internal object TwinLocalTemplateEngine {
             question.pdfFilePath.isNotBlank()
         ) return null
         if (!question.answerKeyVerified || question.visualType != QuestionVisualType.NONE) return null
+
+        generateLinearFunctionTwin(question, variantIndex)?.let { return it }
+        return TwinParametricCatalogEngine.tryGenerate(question, variantIndex)
+    }
+
+    private fun generateLinearFunctionTwin(
+        question: YksQuestion,
+        variantIndex: Int
+    ): TwinQuestionModalData? {
         val original = (question.stemTop + " " + question.stemBottom)
             .replace(Regex("""\s+"""), " ").trim()
         val match = functionPattern.matchEntire(original) ?: return null
@@ -39,7 +48,11 @@ internal object TwinLocalTemplateEngine {
             question.options.values.count { it.trim().toIntOrNull() == oldAnswer } != 1
         ) return null
 
-        val random = Random(question.id.hashCode().toLong() xor (oldAnswer.toLong() shl 16) xor (variantIndex.toLong() * 0x9E3779B9L))
+        val random = Random(
+            question.id.hashCode().toLong() xor
+                (oldAnswer.toLong() shl 16) xor
+                (variantIndex.toLong() * 0x9E3779B9L)
+        )
         val newA = ((2 + random.nextInt(7)) * if (oldA < 0) -1 else 1)
             .let { if (it == oldA) it + (if (it < 0) -1 else 1) else it }
         val newB = ((2 + random.nextInt(11)) * if (oldB < 0) -1 else 1)
@@ -53,6 +66,14 @@ internal object TwinLocalTemplateEngine {
         distractors.add(answerIndex, answer)
         val options = labels.mapIndexed { index, label -> label to distractors[index].toString() }.toMap()
         val letter = labels[answerIndex]
+        val distractorReasons = options.filterKeys { it != letter }.mapValues { (_, raw) ->
+            val v = raw.toIntOrNull() ?: 0
+            when {
+                v == newA * newX - newB -> "Sabit terim ($newB) toplanırken işaret hatası yapılmış."
+                v == newA + newX + newB -> "x'in katsayısı ile çarpma yerine toplama işlemi yapılmış."
+                else -> "Yerine koyma sonrasında çarpma (${newA} × ${newX} = ${newA * newX}) veya toplama adımında işlem hatası yapılmış."
+            }
+        }
         val bFormatted = if (newB < 0) " - " + (-newB) else " + " + newB
         val stem = "Bir " + fn + "(x) = " + newA + "x" + bFormatted +
             " fonksiyonu için " + fn + "(" + newX + ") değeri kaçtır?"
@@ -67,7 +88,16 @@ internal object TwinLocalTemplateEngine {
             options = options,
             correctOption = letter,
             solutionExplanation = explanation,
-            sourceDescription = "Cihazda üretildi • aynı işlem sırası • tam sayı hesabıyla doğrulandı"
+            sourceDescription = "Cihazda üretildi • aynı işlem sırası • tam sayı hesabıyla doğrulandı",
+            subSkillBadge = "Fonksiyonlar • Doğrusal Fonksiyonda Değer Bulma",
+            hintText = "$fn(x) kuralında x gördüğün yere $newX yaz; işlem önceliğine göre önce çarpma, sonra toplama/çıkarma yap.",
+            distractorReasons = distractorReasons,
+            stepByStepCards = listOf(
+                "Değişkeni yerleştir: $fn($newX) = $newA · $newX$bFormatted.",
+                "Önce çarpma işlemini yap: $newA · $newX = ${newA * newX}.",
+                "Sabit terimi ekle: ${newA * newX}$bFormatted = $answer."
+            ),
+            transformationSummary = "$fn(x) doğrusal fonksiyonunun katsayıları ($newA, $newB) ve girdi değeri (x = $newX) yenilendi."
         )
     }
 }

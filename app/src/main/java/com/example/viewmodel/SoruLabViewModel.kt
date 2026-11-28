@@ -3426,6 +3426,174 @@ class SoruLabViewModel(
         showBanner("Soru Kumbarana eklendi! (${question.topicHeader} • ${question.number}. Soru)")
     }
 
+    fun saveGeneratedTwinToKumbara(
+        sourceQuestion: YksQuestion,
+        twin: TwinQuestionModalData
+    ) {
+        if (twin.errorMessage != null) {
+            showBanner("Doğrulanmamış ikiz soru Kumbaraya kaydedilemez.")
+            return
+        }
+        val uid = effectiveUserId() ?: "device_yks_student_tr"
+        val currentQuestions = _userCustomQuestions.value
+
+        if (twin.sourceQuestionId.isNotBlank() && twin.croppedImagePath.isNotBlank()) {
+            val existingLibraryIdx = currentQuestions.indexOfFirst { it.id == twin.sourceQuestionId }
+            if (existingLibraryIdx >= 0) {
+                val target = currentQuestions[existingLibraryIdx]
+                val updatedPacked = CustomQuestionRecord.packSolutionWithMeta(
+                    solutionText = target.cleanSolutionSummary,
+                    targetLevel = target.targetLevelName,
+                    croppedImagePath = target.croppedImagePath,
+                    publisherLogoUri = target.publisherLogoUri,
+                    answerKeyVerified = target.answerKeyVerified,
+                    questionNumberInBook = target.questionNumberInBook,
+                    bookOrTestName = target.bookOrTestName,
+                    bookCoverPath = target.bookCoverPath,
+                    isInKumbara = true,
+                    fiveTierDifficulty = target.effectiveDifficultyLabel,
+                    osymType = target.isOsymType,
+                    sourceTestId = target.sourceTestId,
+                    learningOutcomeAssignment = target.learningOutcomeAssignment
+                )
+                val updatedRecord = target.copy(aiSolutionSummary = updatedPacked)
+                val mutable = currentQuestions.toMutableList()
+                mutable[existingLibraryIdx] = updatedRecord
+                _userCustomQuestions.value = mutable
+                saveCustomQuestionsCacheAsync(uid, mutable)
+                val firebaseUid = _currentUser.value?.uid
+                if (firebaseUid != null) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching { repository.saveCustomQuestion(updatedRecord.copy(userId = firebaseUid)) }
+                    }
+                }
+                showBanner("İkiz soru Kumbarana kaydedildi!")
+                return
+            }
+        }
+
+        val verifiedOption = twin.correctOption.trim().uppercase()
+            .takeIf { it in listOf("A", "B", "C", "D", "E") } ?: "C"
+        val stemText = twin.questionStem.trim()
+            .ifBlank { sourceQuestion.stemTop.ifBlank { twin.topicTitle } }
+        val twinIdentity = "${sourceQuestion.id}|${twin.twinMode.name}|$stemText|$verifiedOption"
+        val recordId = "cq_twin_${UUID.nameUUIDFromBytes(twinIdentity.toByteArray(Charsets.UTF_8))}"
+
+        if (currentQuestions.any { it.id == recordId }) {
+            showBanner("İkiz soru Kumbarana kaydedildi!")
+            return
+        }
+
+        val sourceRecord = currentQuestions.firstOrNull { cq ->
+            (sourceQuestion.sourceQuestionId.isNotBlank() && cq.id == sourceQuestion.sourceQuestionId) ||
+                (sourceQuestion.id.startsWith("custom_") && cq.id == sourceQuestion.id.removePrefix("custom_"))
+        }
+        val activeSess = _activeSession.value
+        val topicHint = sourceQuestion.topicHeader.ifBlank { twin.topicTitle.ifBlank { activeSess?.topicName.orEmpty() } }
+        val catalogTopic = SoruLabCatalog.resolveTopicForRecord(
+            sourceRecord?.subjectId ?: activeSess?.subjectId.orEmpty(),
+            sourceRecord?.topicId ?: activeSess?.topicId.orEmpty(),
+            topicHint
+        )
+        val catalogSubject = catalogTopic?.let { resolvedT ->
+            SoruLabCatalog.allSubjects.firstOrNull { subj -> subj.topics.any { it.id == resolvedT.id } }
+        } ?: SoruLabCatalog.allSubjects.firstOrNull {
+            it.id == (sourceRecord?.subjectId ?: activeSess?.subjectId)
+        } ?: SoruLabCatalog.allSubjects.firstOrNull {
+            it.name.equals(sourceQuestion.subject, ignoreCase = true)
+        }
+
+        val resolvedExamType = sourceRecord?.examType?.takeIf { it.isNotBlank() }
+            ?: catalogSubject?.examType?.name
+            ?: activeSess?.examType?.name
+            ?: _selectedExamType.value.name
+        val resolvedSubjectId = sourceRecord?.subjectId?.takeIf { it.isNotBlank() }
+            ?: catalogSubject?.id
+            ?: activeSess?.subjectId.orEmpty()
+        val resolvedSubjectName = sourceRecord?.subjectName?.takeIf { it.isNotBlank() }
+            ?: sourceQuestion.subject.ifBlank { catalogSubject?.name ?: activeSess?.subjectName.orEmpty() }
+        val resolvedTopicId = sourceRecord?.topicId?.takeIf { it.isNotBlank() }
+            ?: catalogTopic?.id
+            ?: activeSess?.topicId.orEmpty()
+        val resolvedTopicName = sourceRecord?.topicName?.takeIf { it.isNotBlank() }
+            ?: catalogTopic?.name
+            ?: topicHint
+
+        val cleanSolution = when {
+            twin.solutionExplanation.isNotBlank() -> twin.solutionExplanation.trim()
+            twin.stepByStepCards.isNotEmpty() -> twin.stepByStepCards
+                .mapIndexed { idx, step -> "${idx + 1}. ${step.trim()}" }
+                .joinToString("\n")
+            else -> "Doğru cevap $verifiedOption seçeneğidir."
+        }
+        val diffLabel = twin.difficultyLabel.ifBlank { sourceQuestion.difficulty.label }
+        val firestoreCompatDiff = when {
+            diffLabel.equals("Kolay", ignoreCase = true) -> "Kolay"
+            diffLabel.equals("Zor", ignoreCase = true) || diffLabel.equals("Çok Zor", ignoreCase = true) -> "Zor"
+            else -> "Orta"
+        }
+        val targetLevel = when (twin.twinMode) {
+            TwinDifficultyMode.WARMUP -> TopicTestLevel.BASLANGIC.name
+            TwinDifficultyMode.EXACT -> TopicTestLevel.PEKISTIRME.name
+            TwinDifficultyMode.TRANSFER -> TopicTestLevel.OSYM.name
+        }
+        val outcomeAssignment = LearningOutcomeAssignment(
+            id = sourceQuestion.learningOutcomeId,
+            name = twin.subSkillBadge.ifBlank {
+                sourceQuestion.learningOutcomeName.ifBlank { sourceQuestion.learningOutcome }
+            },
+            source = sourceQuestion.learningOutcomeSource.ifBlank { "twin_studio" },
+            confidence = sourceQuestion.learningOutcomeConfidence.takeIf { it > 0.0 } ?: 0.9
+        )
+        val packedSolution = CustomQuestionRecord.packSolutionWithMeta(
+            solutionText = cleanSolution,
+            targetLevel = targetLevel,
+            croppedImagePath = twin.croppedImagePath,
+            publisherLogoUri = sourceQuestion.publisherLogoUri,
+            answerKeyVerified = true,
+            questionNumberInBook = 0,
+            bookOrTestName = "İkiz Soru Stüdyosu",
+            isInKumbara = true,
+            fiveTierDifficulty = diffLabel,
+            osymType = twin.twinMode == TwinDifficultyMode.TRANSFER || sourceQuestion.isOsymType,
+            learningOutcomeAssignment = outcomeAssignment
+        )
+
+        val record = CustomQuestionRecord(
+            id = recordId,
+            userId = uid,
+            examType = resolvedExamType,
+            subjectId = resolvedSubjectId,
+            subjectName = resolvedSubjectName,
+            topicId = resolvedTopicId,
+            topicName = resolvedTopicName,
+            difficulty = firestoreCompatDiff,
+            correctOption = verifiedOption,
+            questionText = stemText.take(1800),
+            learningOutcome = twin.subSkillBadge.ifBlank { sourceQuestion.learningOutcome },
+            questionType = twin.twinMode.label,
+            publisherTag = "SoruLab İkiz Stüdyosu",
+            publisherId = sourceQuestion.publisherId,
+            sourceBookTitle = "İkiz Soru Stüdyosu",
+            aiSolutionSummary = packedSolution,
+            cropAspectRatio = 1.25,
+            imageBase64 = twin.imageBase64.ifBlank { twin.generatedIllustrationBase64 }
+        )
+
+        val updatedList = listOf(record) + currentQuestions
+        _userCustomQuestions.value = updatedList
+        saveCustomQuestionsCacheAsync(uid, updatedList)
+        syncPdfPoolToPracticeTests(updatedList)
+
+        val firebaseUid = _currentUser.value?.uid
+        if (firebaseUid != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { repository.saveCustomQuestion(record.copy(userId = firebaseUid)) }
+            }
+        }
+        showBanner("İkiz soru Kumbarana kaydedildi!")
+    }
+
     fun deleteLibraryBookQuestions(questionIds: List<String>) {
         if (questionIds.isEmpty()) return
         val idSet = questionIds.toHashSet()

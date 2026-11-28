@@ -76,6 +76,17 @@ data class AutoTagSuggestion(
     val solutionHint: String = ""
 )
 
+enum class TwinDifficultyMode(
+    val code: Int,
+    val label: String,
+    val shortLabel: String,
+    val description: String
+) {
+    WARMUP(0, "Isınma İkizi", "Isınma", "Aynı kazanımın bir kademe sadeleştirilmiş rehberli ikizi"),
+    EXACT(1, "Birebir İkiz", "Birebir", "Kaynak soruyla birebir aynı çözüm mimarisi ve zorluk"),
+    TRANSFER(2, "ÖSYM Transfer", "Transfer", "Aynı kazanımın ÖSYM tarzı üst düzey yorum/transfer ikizi")
+}
+
 @Immutable
 data class TwinQuestionModalData(
     val topicTitle: String = "",
@@ -100,7 +111,13 @@ data class TwinQuestionModalData(
     /** NEW verified illustration from optional private image pipeline; not source crop. */
     val generatedIllustrationBase64: String = "",
     val sourceDescription: String = "",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val subSkillBadge: String = "",
+    val twinMode: TwinDifficultyMode = TwinDifficultyMode.EXACT,
+    val hintText: String = "",
+    val distractorReasons: Map<String, String> = emptyMap(),
+    val stepByStepCards: List<String> = emptyList(),
+    val transformationSummary: String = ""
 )
 
 @Immutable
@@ -192,7 +209,11 @@ private data class PdfLocalProcessingStatus(
 class AiSolverViewModel : ViewModel() {
 
     private val generativeModel by lazy {
-        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel("gemini-3.8-flash")
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel("gemini-4-hydrogen")
+    }
+
+    private val fallbackGenerativeModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel("gemini-3.5-flash-lite")
     }
 
     private val interactiveStepSchema = Schema.obj(
@@ -228,7 +249,17 @@ class AiSolverViewModel : ViewModel() {
 
     private val interactiveSolutionModel by lazy {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = interactiveSolutionSchema
+            }
+        )
+    }
+
+    private val fallbackInteractiveSolutionModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = "gemini-3.5-flash-lite",
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = interactiveSolutionSchema
@@ -315,15 +346,22 @@ class AiSolverViewModel : ViewModel() {
                 }
 
                 val response = withTimeout(50_000L) {
-                    if (questionBmp != null) {
-                        interactiveSolutionModel.generateContent(
-                            content {
-                                image(questionBmp)
-                                text(prompt)
-                            }
-                        )
-                    } else {
-                        interactiveSolutionModel.generateContent(prompt)
+                    suspend fun invokeInteractive(model: com.google.firebase.ai.GenerativeModel) =
+                        if (questionBmp != null) {
+                            model.generateContent(
+                                content {
+                                    image(questionBmp)
+                                    text(prompt)
+                                }
+                            )
+                        } else {
+                            model.generateContent(prompt)
+                        }
+                    try {
+                        invokeInteractive(interactiveSolutionModel)
+                    } catch (primaryErr: Exception) {
+                        if (primaryErr is CancellationException && primaryErr !is TimeoutCancellationException) throw primaryErr
+                        invokeInteractive(fallbackInteractiveSolutionModel)
                     }
                 }
 
@@ -365,7 +403,12 @@ class AiSolverViewModel : ViewModel() {
             try {
                 val prompt = SorulabAiQuality.simplerStepPrompt(step, question)
                 val response = withTimeout(35_000L) {
-                    generativeModel.generateContent(prompt)
+                    try {
+                        generativeModel.generateContent(prompt)
+                    } catch (primaryErr: Exception) {
+                        if (primaryErr is CancellationException && primaryErr !is TimeoutCancellationException) throw primaryErr
+                        fallbackGenerativeModel.generateContent(prompt)
+                    }
                 }
                 val reply = response.text?.trim().orEmpty()
                 val finalText = if (reply.isNotBlank()) {
@@ -464,48 +507,73 @@ class AiSolverViewModel : ViewModel() {
             ?: "Bu soru için kayıtlı çözüm bulunmuyor. Ücretsiz sürümde bulutla çözüm üretilmez."
 
     private val twinGenerationEngine by lazy { TwinQuestionGenerationEngine() }
+    private val twinOrchestrator by lazy { TwinMasteryOrchestrator(twinGenerationEngine) }
     private val twinVariantCounters = linkedMapOf<String, Int>()
 
-    private fun nextTwinVariant(question: YksQuestion): Int =
-        synchronized(twinVariantCounters) {
-            val key = question.id + ":" + question.analyticsText.hashCode()
-            val next = twinVariantCounters[key] ?: 0
-            twinVariantCounters[key] = (next + 1) % 100_000
-            if (twinVariantCounters.size > 200) {
-                twinVariantCounters.remove(twinVariantCounters.keys.first())
-            }
-            next
+    private fun nextTwinVariant(
+        question: YksQuestion,
+        mode: TwinDifficultyMode = TwinDifficultyMode.EXACT,
+        variantOffset: Int = 0
+    ): Int = synchronized(twinVariantCounters) {
+        val key = "${question.id}:${question.analyticsText.hashCode()}:${mode.code}"
+        val tracked = twinVariantCounters[key] ?: 0
+        val effective = maxOf(tracked, variantOffset.coerceAtLeast(0)) % 100_000
+        twinVariantCounters[key] = (effective + 1) % 100_000
+        if (twinVariantCounters.size > 200) {
+            twinVariantCounters.remove(twinVariantCounters.keys.first())
         }
+        effective
+    }
 
     fun generateTwinQuestionOnDemand(
         question: YksQuestion, context: Context, onResult: (TwinQuestionModalData) -> Unit
     ) {
+        generateTwinQuestionOnDemand(
+            question = question,
+            context = context,
+            mode = TwinDifficultyMode.EXACT,
+            variantOffset = 0,
+            libraryPool = emptyList(),
+            onResult = onResult
+        )
+    }
+
+    fun generateTwinQuestionOnDemand(
+        question: YksQuestion,
+        context: Context,
+        mode: TwinDifficultyMode,
+        variantOffset: Int = 0,
+        libraryPool: List<com.example.data.CustomQuestionRecord> = emptyList(),
+        onResult: (TwinQuestionModalData) -> Unit
+    ) {
         // Network calls are triggered only by the explicit Twin button. Neither
         // PDF imports nor ordinary solution controls call the cloud model.
         viewModelScope.launch {
-            // A previous exception here left the orange side empty with a
-            // permanent spinner. Always deliver one explicit outcome.
+            // Always deliver one explicit outcome so the twin panel never hangs.
             val result = try {
                 withTimeout(150_000L) {
-                val variantIndex = nextTwinVariant(question)
-                TwinLocalTemplateEngine.generate(question, variantIndex)
-                    ?: TwinRightTriangleTemplate.generate(question, variantIndex)
-                    ?: TwinDoubleAngleTemplate.generate(question, variantIndex)
-                    ?: if (TwinRemoteService.configured) {
-                        TwinRemoteService.generate(question, context.applicationContext, variantIndex)
-                    } else {
-                        twinGenerationEngine.generate(question, context.applicationContext, variantIndex)
-                    }
+                    val variantIndex = nextTwinVariant(question, mode, variantOffset)
+                    twinOrchestrator.generate(
+                        question = question,
+                        context = context.applicationContext,
+                        variantIndex = variantIndex,
+                        mode = mode,
+                        libraryPool = libraryPool
+                    )
                 }
             } catch (timeout: TimeoutCancellationException) {
-                TwinQuestionModalData(topicTitle = question.topicHeader,
-                    errorMessage = "İkiz soru üretimi zaman aşımına uğradı. Yeniden deneyebilirsin.")
+                TwinQuestionModalData(
+                    topicTitle = question.topicHeader,
+                    twinMode = mode,
+                    errorMessage = "İkiz soru üretimi zaman aşımına uğradı. Yeniden deneyebilirsin."
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 android.util.Log.e("SoruLabTwin", "Twin generation failed", failure)
                 TwinQuestionModalData(
                     topicTitle = question.topicHeader,
+                    twinMode = mode,
                     errorMessage = "İkiz soru üretimi sırasında teknik hata oluştu. " +
                         "Soruyu tekrar deneyebilirsin; doğrulanmamış soru gösterilmez."
                 )

@@ -313,7 +313,20 @@ private fun ActiveSolvingSessionHost(
             onAddQuestionToKumbara = { q -> mainViewModel.addQuestionToKumbara(q) },
             customPublishers = customPublishers,
             pageLayoutConfig = pageLayoutConfig,
-            onUpdatePageLayoutConfig = { mainViewModel.updatePageLayoutConfig(it) }
+            onUpdatePageLayoutConfig = { mainViewModel.updatePageLayoutConfig(it) },
+            onGenerateTwinWithMode = { q, mode, variantOffset, cb ->
+                aiViewModel.generateTwinQuestionOnDemand(
+                    q,
+                    context.applicationContext,
+                    mode,
+                    variantOffset,
+                    mainViewModel.userCustomQuestions.value,
+                    cb
+                )
+            },
+            onSaveTwinToKumbara = { sourceQ, twin ->
+                mainViewModel.saveGeneratedTwinToKumbara(sourceQ, twin)
+            }
         )
 
         AiAssistantAndBannerHost(

@@ -17,8 +17,14 @@ internal object TwinDoubleAngleTemplate {
     )
     private val labels = listOf("A", "B", "C", "D", "E")
     private val rationalSines = listOf(
-        3 to 5, 4 to 5, 5 to 13, 12 to 13,
-        8 to 17, 15 to 17, 7 to 25, 24 to 25
+        3 to 5,
+        4 to 5,
+        5 to 13,
+        12 to 13,
+        8 to 17,
+        15 to 17,
+        7 to 25,
+        24 to 25
     )
 
     private fun gcd(a: Int, b: Int): Int {
@@ -80,13 +86,18 @@ internal object TwinDoubleAngleTemplate {
             question.options.values.count { fraction(it) == oldValue } != 1
         ) return null
 
-        val random = Random(question.id.hashCode().toLong() xor oldNumerator.toLong() xor (variantIndex.toLong() * 0x9E3779B9L))
+        val random = Random(
+            question.id.hashCode().toLong() xor
+                oldNumerator.toLong() xor
+                (variantIndex.toLong() * 0x9E3779B9L)
+        )
         val allowedSines = rationalSines.filterNot { it.first == p && it.second == q }
         val chosen = allowedSines[Math.floorMod(question.id.hashCode() + variantIndex, allowedSines.size)]
         val newP = chosen.first
         val newQ = chosen.second
         val denominator = newQ * newQ
         val numerator = denominator - 2 * newP * newP
+        val correctNorm = normalized(numerator, denominator)
         val correctIndex = random.nextInt(5)
         // Cosine must lie between -1 and 1. Exclude trivially
         // impossible >1 or <-1 distractors even if they reflect a mistake.
@@ -102,31 +113,59 @@ internal object TwinDoubleAngleTemplate {
             numerator + newP,
             numerator - newP
         ).filter { abs(it) <= denominator }
-            .filter { normalized(it, denominator) != normalized(numerator, denominator) }
-            .map { normalized(it, denominator) }.distinct()
+            .filter { normalized(it, denominator) != correctNorm }
+            .map { normalized(it, denominator) }
+            .distinct()
             .shuffled(kotlin.random.Random(random.nextLong()))
             .take(4)
         if (incorrectNumerators.size != 4) return null
         val all = incorrectNumerators.toMutableList()
-        all.add(correctIndex, normalized(numerator, denominator))
+        all.add(correctIndex, correctNorm)
         val choices = labels.mapIndexed { index, key ->
             key to rationalText(all[index].first, all[index].second)
         }.toMap()
+        val correctLetter = labels[correctIndex]
+        val noTwoFactorNorm = normalized(denominator - newP * newP, denominator)
+        val flippedSignNorm = normalized(2 * newP * newP - denominator, denominator)
+        val sinSqNorm = normalized(newP * newP, denominator)
+        val distractorReasons = labels.mapIndexedNotNull { idx, key ->
+            if (key == correctLetter) null
+            else {
+                val frac = all[idx]
+                val reason = when (frac) {
+                    noTwoFactorNorm -> "cos(2$letter) = 1 - 2sin^2($letter) formülündeki 2 katsayısı unutularak cos^2($letter) hesaplanmış."
+                    flippedSignNorm -> "1 - 2sin^2($letter) yerine 2sin^2($letter) - 1 alınarak işaret hatası yapılmış."
+                    sinSqNorm -> "İki kat açı formülü yerine yalnızca sin^2($letter) değeri alınmış."
+                    else -> "Payda eşitleme veya kesir çıkarma adımında (${denominator} - ${2 * newP * newP})/${denominator} işlemi hatalı yapılmış."
+                }
+                key to reason
+            }
+        }.toMap()
+        val answerText = rationalText(numerator, denominator)
         val stem = "Dar açı olan $letter için sin$letter=$newP/$newQ olduğuna göre " +
             "cos2$letter kaçtır?"
-        val explanation = "İki kat açı özdeşliği: cos2$letter = 1 - 2sin²$letter. " +
-            "sin$letter=$newP/$newQ yazılır: 1 - 2 × ($newP/$newQ)² " +
+        val explanation = "İki kat açı özdeşliği: cos2$letter = 1 - 2sin^2$letter. " +
+            "sin$letter=$newP/$newQ yazılır: 1 - 2 × ($newP/$newQ)^2 " +
             "= (" + denominator + " - " + (2 * newP * newP) + ")/" + denominator +
-            " = " + rationalText(numerator, denominator) +
+            " = " + answerText +
             ". Diğer şıklar bu işlemi sağlamaz."
         return TwinQuestionModalData(
             topicTitle = question.topicHeader,
             difficultyLabel = question.difficulty.label,
             questionStem = stem,
             options = choices,
-            correctOption = labels[correctIndex],
+            correctOption = correctLetter,
             solutionExplanation = explanation,
-            sourceDescription = "Cihazda üretildi • iki kat açı özdeşliği ve kesir sonucu doğrulandı"
+            sourceDescription = "Cihazda üretildi • iki kat açı özdeşliği ve kesir sonucu doğrulandı",
+            subSkillBadge = "Trigonometri • İki Kat Açı Özdeşliği",
+            hintText = "cos(2$letter) değerini doğrudan sin($letter) cinsinden veren cos(2$letter) = 1 - 2·sin^2($letter) özdeşliğini kullan.",
+            distractorReasons = distractorReasons,
+            stepByStepCards = listOf(
+                "Özdeşliği seç: Verilen değer sin($letter) = $newP/$newQ olduğu için cos(2$letter) = 1 - 2·sin^2($letter) özdeşliği kullanılır.",
+                "Karesini hesapla: sin^2($letter) = ($newP/$newQ)^2 = ${newP * newP}/$denominator.",
+                "Payda eşitleyip çıkar: cos(2$letter) = 1 - 2·(${newP * newP}/$denominator) = ($denominator - ${2 * newP * newP})/$denominator = $answerText."
+            ),
+            transformationSummary = "sin($letter) = $p/$q oranı rasyonel Pisagor oranı $newP/$newQ ile değiştirilip cos(2$letter) yeniden hesaplandı."
         )
     }
 }

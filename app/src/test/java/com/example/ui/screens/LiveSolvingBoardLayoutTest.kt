@@ -261,6 +261,136 @@ class LiveSolvingBoardLayoutTest {
         compose.onNodeWithTag("diagnostic_recommended_level", useUnmergedTree = true).assertIsDisplayed()
     }
 
+    @Test @Config(qualifiers = "w800dp-h1280dp-mdpi")
+    fun tabletTwinStudioRendersSideBySideDiagramAndControls() {
+        val sourceQ = YksQuestion(
+            id = "twin_layout_q1",
+            number = 1,
+            publisherName = "345 All Star",
+            topicHeader = "Dik Üçgen ve Trigonometri",
+            stemTop = "ABC dik üçgeninde [AB] ⊥ [AC], |AB| = 6 cm ve |AC| = 8 cm olarak veriliyor.",
+            stemBottom = "Buna göre, hipotenüs uzunluğu |BC| kaç cm'dir?",
+            options = mapOf("A" to "9", "B" to "10", "C" to "11", "D" to "12", "E" to "13"),
+            correctOption = "B",
+            answerKeyVerified = true,
+            stepByStepSolution = "6-8-10 özel dik üçgeninden |BC| = 10 cm bulunur."
+        ).let { q -> q.copy(imageBase64 = printedImage(q)) }
+
+        val diagramPayload = """{
+            "kind":"triangle",
+            "lines":[
+                {"x1":0.20,"y1":0.78,"x2":0.82,"y2":0.78},
+                {"x1":0.20,"y1":0.78,"x2":0.20,"y2":0.22},
+                {"x1":0.20,"y1":0.22,"x2":0.82,"y2":0.78}
+            ],
+            "polygons":[{"fillHex":"#DBEAFE","points":[
+                {"x":0.20,"y":0.78},{"x":0.82,"y":0.78},{"x":0.20,"y":0.22}
+            ]}],
+            "rightAngles":[{"vx":0.20,"vy":0.78,"ax":0.82,"ay":0.78,"bx":0.20,"by":0.22}],
+            "labels":[
+                {"x":0.14,"y":0.82,"text":"A"},
+                {"x":0.86,"y":0.82,"text":"C"},
+                {"x":0.16,"y":0.16,"text":"B"},
+                {"x":0.11,"y":0.50,"text":"8 cm"},
+                {"x":0.51,"y":0.86,"text":"15 cm"},
+                {"x":0.56,"y":0.44,"text":"x"}
+            ]
+        }"""
+
+        val testItem = YksTestItem(
+            id = "twin_layout_test",
+            topicId = "dik_ucgen",
+            title = "Test 1",
+            fullTitle = "Dik Üçgen ve Trigonometri · Test 1",
+            difficulty = DifficultyLevel.ORTA,
+            difficultyPosition = 0.5f,
+            questions = listOf(sourceQ)
+        )
+        compose.setContent {
+            val session = remember {
+                ActiveSolvingSession(
+                    testItem = testItem,
+                    examType = ExamType.TYT,
+                    subjectId = "tyt_geometri",
+                    subjectName = "Geometri",
+                    topicId = "dik_ucgen",
+                    topicName = "Dik Üçgenler",
+                    isReviewMode = true,
+                    selectedAnswers = mapOf(1 to "C")
+                )
+            }
+            var activeTool by remember { mutableStateOf(DrawingTool.PEN) }
+            MaterialTheme {
+                LiveSolvingBoardScreen(
+                    session = session,
+                    strokes = emptyList(),
+                    currentCanvasKey = "twin_layout",
+                    activeTool = activeTool,
+                    selectedStrokeSizeIndex = 1,
+                    selectedPenColorHex = 0xFF1D4ED8,
+                    onExitSession = {},
+                    onToggleViewMode = {},
+                    onSelectTool = { activeTool = it },
+                    onSelectStrokeSize = {},
+                    onSelectPenColor = {},
+                    onAddStroke = { _, _, _, _ -> },
+                    onBookPageChanged = {},
+                    onClearCanvas = {},
+                    onSelectQuestionIndex = {},
+                    onSelectOption = { _, _ -> },
+                    onToggleOpticalForm = {},
+                    onToggleStatsDrawer = {},
+                    onToggleQuestionMap = {},
+                    onFinishTest = {},
+                    onGoToStatsTab = {},
+                    onAskAiForQuestion = {},
+                    onGenerateTwinWithMode = { _, _, _, cb ->
+                        cb(
+                            TwinQuestionModalData(
+                                topicTitle = "Dik Üçgenler",
+                                difficultyLabel = "Orta",
+                                questionStem = "ABC dik üçgeninde [AB] \\perp [AC], |AB| = 8 cm ve |AC| = 15 cm olduğuna göre, |BC| = x kaç cm'dir?",
+                                options = mapOf(
+                                    "A" to "16",
+                                    "B" to "17",
+                                    "C" to "18",
+                                    "D" to "19",
+                                    "E" to "20"
+                                ),
+                                correctOption = "B",
+                                solutionExplanation = "Pisagor bağıntısından x^2 = 8^2 + 15^2 = 64 + 225 = 289 \\Rightarrow x = 17 cm bulunur.",
+                                diagramJson = diagramPayload,
+                                sourceDescription = "Birebir İkiz • çözüm kalıbı korundu • bağımsız denetimden geçti"
+                            )
+                        )
+                    }
+                )
+            }
+        }
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("three_dot_btn_1").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("three_dot_btn_1").performClick()
+        compose.onNodeWithText("İkiz Soru").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("full_screen_twin_comparison").assertIsDisplayed()
+        compose.onNodeWithTag("twin_source_question_pane").assertIsDisplayed()
+        compose.onNodeWithTag("twin_studio_question_pane").assertIsDisplayed()
+        compose.onNodeWithTag("twin_generated_diagram").assertIsDisplayed()
+        val srcBounds = compose.onNodeWithTag("twin_source_question_pane").fetchSemanticsNode().boundsInRoot
+        val twinBounds = compose.onNodeWithTag("twin_studio_question_pane").fetchSemanticsNode().boundsInRoot
+        assertTrue("Source pane must sit on the left and Twin pane on the right", srcBounds.right <= twinBounds.left + 1f)
+
+        compose.onNodeWithTag("twin_answer_B").performClick()
+        compose.waitForIdle()
+        capture("twin-question-studio-tablet")
+
+        compose.onNodeWithTag("reveal_twin_answer_btn").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("twin_solution_panel").performScrollTo().assertIsDisplayed()
+    }
+
     private fun showBoard(useImages: Boolean = false, longQuestion: Boolean = false, questionCount: Int = 12) {
         val questions = (1..questionCount).map { number ->
             YksQuestion(

@@ -391,6 +391,218 @@ class LiveSolvingBoardLayoutTest {
         compose.onNodeWithTag("twin_solution_panel").performScrollTo().assertIsDisplayed()
     }
 
+    @Test @Config(qualifiers = "w800dp-h1280dp-mdpi")
+    fun expandingTwinToFullscreenKeepsDrawingToolbarAndEnablesPenAndEraser() {
+        val sourceQ = YksQuestion(
+            id = "twin_fullscreen_q1",
+            number = 1,
+            publisherName = "345 All Star",
+            topicHeader = "Dik Üçgen ve Trigonometri",
+            stemTop = "ABC dik üçgeninde [AB] ⊥ [AC], |AB| = 6 cm ve |AC| = 8 cm olarak veriliyor.",
+            stemBottom = "Buna göre, hipotenüs uzunluğu |BC| kaç cm'dir?",
+            options = mapOf("A" to "9", "B" to "10", "C" to "11", "D" to "12", "E" to "13"),
+            correctOption = "B",
+            answerKeyVerified = true,
+            stepByStepSolution = "6-8-10 özel dik üçgeninden |BC| = 10 cm bulunur."
+        ).let { q -> q.copy(imageBase64 = printedImage(q)) }
+
+        val diagramPayload = """{
+            "kind":"triangle",
+            "lines":[
+                {"x1":0.20,"y1":0.78,"x2":0.82,"y2":0.78},
+                {"x1":0.20,"y1":0.78,"x2":0.20,"y2":0.22},
+                {"x1":0.20,"y1":0.22,"x2":0.82,"y2":0.78}
+            ],
+            "polygons":[{"fillHex":"#DBEAFE","points":[
+                {"x":0.20,"y":0.78},{"x":0.82,"y":0.78},{"x":0.20,"y":0.22}
+            ]}],
+            "rightAngles":[{"vx":0.20,"vy":0.78,"ax":0.82,"ay":0.78,"bx":0.20,"by":0.22}],
+            "labels":[
+                {"x":0.14,"y":0.82,"text":"A"},
+                {"x":0.86,"y":0.82,"text":"C"},
+                {"x":0.16,"y":0.16,"text":"B"},
+                {"x":0.11,"y":0.50,"text":"9 cm"},
+                {"x":0.51,"y":0.86,"text":"12 cm"},
+                {"x":0.56,"y":0.44,"text":"x"}
+            ]
+        }"""
+
+        val testItem = YksTestItem(
+            id = "twin_fullscreen_test",
+            topicId = "dik_ucgen",
+            title = "Test 1",
+            fullTitle = "Dik Üçgen ve Trigonometri · Test 1",
+            difficulty = DifficultyLevel.ORTA,
+            difficultyPosition = 0.5f,
+            questions = listOf(sourceQ)
+        )
+        var composeHostView: android.view.View? = null
+        compose.setContent {
+            val localView = androidx.compose.ui.platform.LocalView.current
+            SideEffect { composeHostView = localView }
+            val session = remember {
+                ActiveSolvingSession(
+                    testItem = testItem,
+                    examType = ExamType.TYT,
+                    subjectId = "tyt_geometri",
+                    subjectName = "Geometri",
+                    topicId = "dik_ucgen",
+                    topicName = "Dik Üçgenler",
+                    isReviewMode = true,
+                    selectedAnswers = mapOf(1 to "C")
+                )
+            }
+            var activeTool by remember { mutableStateOf(DrawingTool.PEN) }
+            var penThickness by remember { mutableFloatStateOf(38f) }
+            var eraserMode by remember { mutableStateOf(com.example.ui.drawing.EraserMode.STROKE) }
+            var eraserThickness by remember { mutableFloatStateOf(42f) }
+            var penColorHex by remember { mutableLongStateOf(0xFF1D4ED8L) }
+            MaterialTheme {
+                LiveSolvingBoardScreen(
+                    session = session,
+                    strokes = emptyList(),
+                    currentCanvasKey = "twin_fullscreen",
+                    activeTool = activeTool,
+                    selectedStrokeSizeIndex = 1,
+                    penThickness = penThickness,
+                    eraserMode = eraserMode,
+                    eraserThickness = eraserThickness,
+                    selectedPenColorHex = penColorHex,
+                    onExitSession = {},
+                    onToggleViewMode = {},
+                    onSelectTool = { activeTool = it },
+                    onSelectStrokeSize = {},
+                    onSelectPenThickness = { penThickness = it },
+                    onSelectEraserMode = { eraserMode = it },
+                    onSelectEraserThickness = { eraserThickness = it },
+                    onSelectPenColor = { penColorHex = it },
+                    onAddStroke = { _, _, _, _ -> },
+                    onBookPageChanged = {},
+                    onClearCanvas = {},
+                    onSelectQuestionIndex = {},
+                    onSelectOption = { _, _ -> },
+                    onToggleOpticalForm = {},
+                    onToggleStatsDrawer = {},
+                    onToggleQuestionMap = {},
+                    onFinishTest = {},
+                    onGoToStatsTab = {},
+                    onAskAiForQuestion = {},
+                    onGenerateTwinWithMode = { _, _, _, cb ->
+                        cb(
+                            TwinQuestionModalData(
+                                topicTitle = "Dik Üçgenler",
+                                difficultyLabel = "Orta",
+                                questionStem = "ABC dik üçgeninde [AB] \\perp [AC], |AB| = 9 cm ve |AC| = 12 cm olduğuna göre, |BC| = x kaç cm'dir?",
+                                options = mapOf(
+                                    "A" to "13",
+                                    "B" to "15",
+                                    "C" to "17",
+                                    "D" to "18",
+                                    "E" to "20"
+                                ),
+                                correctOption = "B",
+                                solutionExplanation = "3-4-5 özel dik üçgeninin 3 katından (9-12-15) hipotenüs x = 15 cm bulunur.",
+                                diagramJson = diagramPayload,
+                                sourceDescription = "Birebir İkiz • çözüm kalıbı korundu • bağımsız denetimden geçti"
+                            )
+                        )
+                    }
+                )
+            }
+        }
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("three_dot_btn_1").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("three_dot_btn_1").performClick()
+        compose.onNodeWithText("İkiz Soru").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("full_screen_twin_comparison").assertIsDisplayed()
+
+        // Expand Twin Question to Fullscreen
+        compose.onNodeWithTag("twin_fullscreen_toggle").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("İkiz Sorusu • Tam Ekran").assertIsDisplayed()
+        compose.onNodeWithTag("twin_expanded_scratchpad").assertIsDisplayed()
+        compose.onNodeWithText("Çözüm Alanı").assertIsDisplayed()
+        compose.onNodeWithTag("smart_spen_mode").assertIsDisplayed()
+        compose.onNodeWithTag("tool_pen_size_btn").assertIsDisplayed()
+        compose.onNodeWithTag("tool_eraser_btn").assertIsDisplayed()
+        compose.onNodeWithTag("tool_eraser_size_btn").assertIsDisplayed()
+        compose.onNodeWithTag("tool_color_circle_btn").assertIsDisplayed()
+
+        val stemBounds = compose.onNodeWithTag("twin_question_stem").fetchSemanticsNode().boundsInRoot
+        val scratchpadBounds = compose.onNodeWithTag("twin_expanded_scratchpad").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Fullscreen tablet Twin studio must place question on left and spacious scratchpad on right",
+            stemBounds.right <= scratchpadBounds.left + 1f && scratchpadBounds.width >= 360f
+        )
+
+        fun dispatchStylus(x1: Float, y1: Float, x2: Float, y2: Float) {
+            val downTime = android.os.SystemClock.uptimeMillis()
+            val steps = 6
+            for (step in 0..steps) {
+                val t = step.toFloat() / steps
+                val action = when (step) {
+                    0 -> android.view.MotionEvent.ACTION_DOWN
+                    steps -> android.view.MotionEvent.ACTION_UP
+                    else -> android.view.MotionEvent.ACTION_MOVE
+                }
+                compose.runOnIdle {
+                    val props = android.view.MotionEvent.PointerProperties().apply {
+                        id = 0
+                        toolType = android.view.MotionEvent.TOOL_TYPE_STYLUS
+                    }
+                    val coords = android.view.MotionEvent.PointerCoords().apply {
+                        x = x1 + (x2 - x1) * t
+                        y = y1 + (y2 - y1) * t
+                        pressure = 0.55f + 0.30f * t
+                        size = 0.1f
+                    }
+                    val event = android.view.MotionEvent.obtain(
+                        downTime, downTime + step * 16L, action, 1,
+                        arrayOf(props), arrayOf(coords), 0, 0,
+                        1f, 1f, 0, 0, android.view.InputDevice.SOURCE_STYLUS, 0
+                    )
+                    composeHostView!!.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+            }
+            compose.waitForIdle()
+        }
+
+        // Draw solving lines on the right scratchpad in PEN mode & select answer B
+        val sx = scratchpadBounds.left + 70f
+        val sy = scratchpadBounds.top + 160f
+        dispatchStylus(sx, sy, sx + 220f, sy)
+        dispatchStylus(sx, sy + 55f, sx + 180f, sy + 55f)
+        compose.onNodeWithTag("twin_ink_canvas").assert(
+            SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                "strokes:2"
+            )
+        )
+        compose.onNodeWithTag("twin_answer_B").performClick()
+        compose.waitForIdle()
+        capture("twin-fullscreen-pen-scratchpad")
+
+        // Switch to STROKE eraser and erase both strokes on contact
+        compose.onNodeWithTag("tool_eraser_btn").performClick()
+        compose.waitForIdle()
+        dispatchStylus(sx + 100f, sy - 40f, sx + 100f, sy + 100f)
+        compose.onNodeWithTag("twin_ink_canvas").assert(
+            SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                "strokes:0"
+            )
+        )
+
+        // Return to PEN mode and verify reveal_twin_answer_btn works cleanly
+        compose.onNodeWithTag("smart_spen_mode").performClick()
+        compose.onNodeWithTag("reveal_twin_answer_btn").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("twin_solution_panel").performScrollTo().assertIsDisplayed()
+    }
+
     private fun showBoard(useImages: Boolean = false, longQuestion: Boolean = false, questionCount: Int = 12) {
         val questions = (1..questionCount).map { number ->
             YksQuestion(

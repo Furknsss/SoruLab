@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -933,6 +934,157 @@ class LiveSolvingBoardScreenTest {
         compose.onNodeWithTag("twin_solution_panel").assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun expandingTwinToFullscreenKeepsDrawingToolbarAndEnablesPenAndEraser() {
+        showBoard(
+            drawingTool = DrawingTool.PEN,
+            review = true,
+            onTwinWithModeRequested = { _, _, _, callback ->
+                callback(
+                    com.example.viewmodel.TwinQuestionModalData(
+                        topicTitle = "Fonksiyonlar",
+                        questionStem = "Gerçel sayılarda tanımlı f(x) = 3x^2 - 4x + 5 fonksiyonu için f(2) kaçtır?",
+                        options = mapOf(
+                            "A" to "7", "B" to "9", "C" to "11",
+                            "D" to "13", "E" to "15"
+                        ),
+                        correctOption = "B",
+                        solutionExplanation = "f(2) = 3·4 - 4·2 + 5 = 12 - 8 + 5 = 9 bulunur."
+                    )
+                )
+            }
+        )
+
+        // 1. Opening ⋮ -> clicking İkiz Soru opens full_screen_twin_comparison
+        compose.onNodeWithTag("three_dot_btn_1").performClick()
+        compose.onNodeWithText("İkiz Soru").performClick()
+        compose.onNodeWithTag("full_screen_twin_comparison").assertIsDisplayed()
+
+        // 2. Clicking twin_fullscreen_toggle expands to fullscreen with scratchpad AND keeps toolbar displayed
+        compose.onNodeWithTag("twin_fullscreen_toggle").performClick()
+        compose.onNodeWithText("İkiz Sorusu • Tam Ekran").assertIsDisplayed()
+        compose.onNodeWithTag("twin_expanded_scratchpad").assertIsDisplayed()
+        compose.onNodeWithText("Çözüm Alanı").assertIsDisplayed()
+        compose.onNodeWithTag("smart_spen_mode").assertIsDisplayed()
+        compose.onNodeWithTag("tool_pen_size_btn").assertIsDisplayed()
+        compose.onNodeWithTag("tool_eraser_btn").assertIsDisplayed()
+        compose.onNodeWithTag("tool_eraser_size_btn").assertIsDisplayed()
+        compose.onNodeWithTag("tool_color_circle_btn").assertIsDisplayed()
+        compose.onNodeWithTag("board_zoom_toggle").assertIsDisplayed()
+
+        fun assertStrokeCount(expected: Int) {
+            compose.onNodeWithTag("twin_ink_canvas").assert(
+                androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                    "strokes:$expected"
+                )
+            )
+        }
+
+        fun dispatchStroke(
+            x1: Float,
+            y1: Float,
+            x2: Float,
+            y2: Float,
+            toolType: Int = android.view.MotionEvent.TOOL_TYPE_STYLUS,
+            source: Int = android.view.InputDevice.SOURCE_STYLUS,
+            buttons: Int = 0
+        ) {
+            val downTime = android.os.SystemClock.uptimeMillis()
+            val steps = 4
+            for (step in 0..steps) {
+                val fraction = step.toFloat() / steps
+                val action = when (step) {
+                    0 -> android.view.MotionEvent.ACTION_DOWN
+                    steps -> android.view.MotionEvent.ACTION_UP
+                    else -> android.view.MotionEvent.ACTION_MOVE
+                }
+                val activeButtons = if (action == android.view.MotionEvent.ACTION_UP) 0 else buttons
+                compose.runOnIdle {
+                    val props = android.view.MotionEvent.PointerProperties().apply {
+                        id = 0
+                        this.toolType = toolType
+                    }
+                    val coords = android.view.MotionEvent.PointerCoords().apply {
+                        x = x1 + (x2 - x1) * fraction
+                        y = y1 + (y2 - y1) * fraction
+                        pressure = 0.45f + 0.35f * fraction
+                        size = 0.1f
+                    }
+                    val event = android.view.MotionEvent.obtain(
+                        downTime,
+                        downTime + step * 16L,
+                        action,
+                        1,
+                        arrayOf(props),
+                        arrayOf(coords),
+                        0,
+                        activeButtons,
+                        1f,
+                        1f,
+                        0,
+                        0,
+                        source,
+                        0
+                    )
+                    inputView!!.rootView.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+            }
+            compose.waitForIdle()
+        }
+
+        // 3. Injecting stylus strokes draws onto fullscreen twin canvas, EraserMode.STROKE erases on contact,
+        // S-Pen hardware side-button erases, finger draws on scratchpad, and option/reveal clicks still work in PEN mode
+        assertStrokeCount(0)
+        val scratchpad = compose.onNodeWithTag("twin_expanded_scratchpad").fetchSemanticsNode().boundsInRoot
+        val strokeY = scratchpad.top + 180f
+        dispatchStroke(
+            x1 = scratchpad.left + 80f,
+            y1 = strokeY,
+            x2 = scratchpad.left + 260f,
+            y2 = strokeY
+        )
+        assertStrokeCount(1)
+
+        // Switch to tool_eraser_btn (EraserMode.STROKE) and cross the drawn stroke
+        compose.onNodeWithTag("tool_eraser_btn").performClick()
+        dispatchStroke(
+            x1 = scratchpad.left + 170f,
+            y1 = strokeY - 50f,
+            x2 = scratchpad.left + 170f,
+            y2 = strokeY + 50f
+        )
+        assertStrokeCount(0)
+
+        // Switch back to PEN, draw with finger on scratchpad, then erase via S-Pen hardware side-button
+        compose.onNodeWithTag("smart_spen_mode").performClick()
+        dispatchStroke(
+            x1 = scratchpad.left + 80f,
+            y1 = strokeY + 90f,
+            x2 = scratchpad.left + 260f,
+            y2 = strokeY + 90f,
+            toolType = android.view.MotionEvent.TOOL_TYPE_FINGER,
+            source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+        )
+        assertStrokeCount(1)
+
+        dispatchStroke(
+            x1 = scratchpad.left + 170f,
+            y1 = strokeY + 40f,
+            x2 = scratchpad.left + 170f,
+            y2 = strokeY + 140f,
+            buttons = android.view.MotionEvent.BUTTON_STYLUS_PRIMARY
+        )
+        assertStrokeCount(0)
+
+        // Clicking twin_answer_B + reveal_twin_answer_btn still works seamlessly in PEN mode!
+        compose.onNodeWithTag("twin_answer_B").performClick()
+        compose.onNodeWithTag("reveal_twin_answer_btn").performClick()
+        compose.onNodeWithTag("twin_solution_panel").assertIsDisplayed()
+    }
+
     private fun showBoard(
         drawingTool: DrawingTool = DrawingTool.HAND_PAN,
         onStrokeTool: (DrawingTool) -> Unit = {},
@@ -956,19 +1108,43 @@ class LiveSolvingBoardScreenTest {
             var session by androidx.compose.runtime.remember {
                 mutableStateOf(fixtureSession().copy(isReviewMode = review))
             }
+            var activeTool by androidx.compose.runtime.remember(drawingTool) {
+                mutableStateOf(drawingTool)
+            }
+            var strokeSizeIndex by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableIntStateOf(1)
+            }
+            var penThickness by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableFloatStateOf(35f)
+            }
+            var eraserMode by androidx.compose.runtime.remember {
+                mutableStateOf(com.example.ui.drawing.EraserMode.STROKE)
+            }
+            var eraserThickness by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableFloatStateOf(42f)
+            }
+            var penColorHex by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableLongStateOf(0xFF1D4ED8L)
+            }
             MyApplicationTheme {
                 LiveSolvingBoardScreen(
                     session = session,
                     strokes = emptyList(),
                     currentCanvasKey = "full_page_fixture",
-                    activeTool = drawingTool,
-                    selectedStrokeSizeIndex = 1,
-                    selectedPenColorHex = 0xFF1D4ED8,
+                    activeTool = activeTool,
+                    selectedStrokeSizeIndex = strokeSizeIndex,
+                    penThickness = penThickness,
+                    eraserMode = eraserMode,
+                    eraserThickness = eraserThickness,
+                    selectedPenColorHex = penColorHex,
                     onExitSession = {},
                     onToggleViewMode = {},
-                    onSelectTool = {},
-                    onSelectStrokeSize = {},
-                    onSelectPenColor = {},
+                    onSelectTool = { activeTool = it },
+                    onSelectStrokeSize = { strokeSizeIndex = it },
+                    onSelectPenThickness = { penThickness = it },
+                    onSelectEraserMode = { eraserMode = it },
+                    onSelectEraserThickness = { eraserThickness = it },
+                    onSelectPenColor = { penColorHex = it },
                     onAddStroke = { _, _, _, tool -> onStrokeTool(tool) },
                     onBookPageChanged = {},
                     onClearCanvas = { _ -> },

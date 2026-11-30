@@ -57,8 +57,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -72,7 +74,10 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -4272,7 +4277,21 @@ private fun FullScreenTwinQuestionComparisonView(
 ) {
     var isTwinExpanded by remember(originalQuestion.id) { mutableStateOf(false) }
     var phoneSelectedTab by remember(originalQuestion.id) { mutableIntStateOf(0) } // 0 = İkiz Sorusu, 1 = Test Sorusu
-    BackHandler(enabled = isTwinExpanded) { isTwinExpanded = false }
+    var fingerDrawingEnabled by remember(originalQuestion.id) { mutableStateOf(false) }
+    var isTwinZoomEnabled by remember(originalQuestion.id) { mutableStateOf(false) }
+    var twinZoomScale by remember(originalQuestion.id) { mutableFloatStateOf(1f) }
+    var twinPanOffset by remember(originalQuestion.id) { mutableStateOf(Offset.Zero) }
+    var sourceZoomScale by remember(originalQuestion.id) { mutableFloatStateOf(1f) }
+    var sourcePanOffset by remember(originalQuestion.id) { mutableStateOf(Offset.Zero) }
+    val twinInteractiveZones = remember(originalQuestion.id) {
+        mutableStateMapOf<String, Rect>()
+    }
+    BackHandler(enabled = isTwinExpanded) {
+        isTwinExpanded = false
+        isTwinZoomEnabled = false
+        twinZoomScale = 1f
+        twinPanOffset = Offset.Zero
+    }
     var twinSelectedOption by remember(originalQuestion.id) { mutableStateOf<String?>(null) }
     var isTwinAnswerRevealed by remember(originalQuestion.id) { mutableStateOf(false) }
     var originalTwinStrokes by remember(originalQuestion.id) { mutableStateOf<List<DrawStroke>>(emptyList()) }
@@ -4341,7 +4360,16 @@ private fun FullScreenTwinQuestionComparisonView(
                     penThickness = penThickness,
                     eraserMode = eraserMode,
                     eraserThickness = eraserThickness,
-                    selectedPenColorHex = selectedPenColorHex
+                    selectedPenColorHex = selectedPenColorHex,
+                    fingerDrawingEnabled = fingerDrawingEnabled,
+                    zoomScale = sourceZoomScale,
+                    panOffset = sourcePanOffset,
+                    isZoomMagnifierEnabled = isTwinZoomEnabled,
+                    onZoomTransform = { nextScale, nextPan ->
+                        sourceZoomScale = nextScale
+                        sourcePanOffset = nextPan
+                    },
+                    canvasTestTag = "source_twin_ink_canvas"
                 ) {
                     Column(
                         modifier = Modifier
@@ -4478,7 +4506,7 @@ private fun FullScreenTwinQuestionComparisonView(
         }
     }
 
-    val twinQuestionCard: @Composable (Modifier) -> Unit = { paneModifier ->
+    val twinQuestionCard: @Composable (Modifier, Boolean) -> Unit = { paneModifier, isExpandedWide ->
         Column(modifier = paneModifier) {
             Surface(
                 shape = if (isTwinExpanded) RoundedCornerShape(0.dp)
@@ -4500,7 +4528,12 @@ private fun FullScreenTwinQuestionComparisonView(
                         fontSize = 14.sp
                     )
                     IconButton(
-                        onClick = { isTwinExpanded = !isTwinExpanded },
+                        onClick = {
+                            isTwinExpanded = !isTwinExpanded
+                            isTwinZoomEnabled = false
+                            twinZoomScale = 1f
+                            twinPanOffset = Offset.Zero
+                        },
                         modifier = Modifier.testTag("twin_fullscreen_toggle")
                     ) {
                         Icon(
@@ -4533,9 +4566,24 @@ private fun FullScreenTwinQuestionComparisonView(
                     penThickness = penThickness,
                     eraserMode = eraserMode,
                     eraserThickness = eraserThickness,
-                    selectedPenColorHex = selectedPenColorHex
+                    selectedPenColorHex = selectedPenColorHex,
+                    fingerDrawingEnabled = fingerDrawingEnabled,
+                    zoomScale = twinZoomScale,
+                    panOffset = twinPanOffset,
+                    isZoomMagnifierEnabled = isTwinZoomEnabled,
+                    onZoomTransform = { nextScale, nextPan ->
+                        twinZoomScale = nextScale
+                        twinPanOffset = nextPan
+                    },
+                    scratchpadStartFraction = if (isExpandedWide) 0.50f else null,
+                    interactiveZones = twinInteractiveZones,
+                    canvasTestTag = "twin_ink_canvas"
                 ) {
                     if (isLoadingTwin || twinData == null) {
+                        DisposableEffect("loading_clear_zones") {
+                            twinInteractiveZones.clear()
+                            onDispose { }
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -4554,6 +4602,9 @@ private fun FullScreenTwinQuestionComparisonView(
                             )
                         }
                     } else if (twinData.errorMessage != null) {
+                        DisposableEffect("retry_twin") {
+                            onDispose { twinInteractiveZones.remove("retry_twin") }
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -4572,7 +4623,13 @@ private fun FullScreenTwinQuestionComparisonView(
                             Spacer(Modifier.height(18.dp))
                             Surface(
                                 onClick = onRegenerateTwin,
-                                modifier = Modifier.testTag("retry_twin_generation_btn"),
+                                modifier = Modifier
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            twinInteractiveZones["retry_twin"] = coords.boundsInRoot()
+                                        }
+                                    }
+                                    .testTag("retry_twin_generation_btn"),
                                 shape = RoundedCornerShape(50),
                                 color = Color(0xFF1D4ED8)
                             ) {
@@ -4585,16 +4642,13 @@ private fun FullScreenTwinQuestionComparisonView(
                             }
                         }
                     } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        val questionScrollState = rememberScrollState()
+                        val questionColumnContent: @Composable ColumnScope.() -> Unit = {
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .verticalScroll(rememberScrollState()),
+                                    .fillMaxWidth()
+                                    .verticalScroll(questionScrollState),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 if (twinData.sourceDescription.isNotBlank()) {
@@ -4669,12 +4723,20 @@ private fun FullScreenTwinQuestionComparisonView(
                                         val isCorrectOpt = isTwinAnswerRevealed && optKey == twinData.correctOption
                                         val isWrongSelected = isTwinAnswerRevealed &&
                                             isSelected && !isCorrectOpt
+                                        DisposableEffect("opt_$optKey") {
+                                            onDispose { twinInteractiveZones.remove("opt_$optKey") }
+                                        }
                                         Surface(
                                             onClick = {
                                                 if (!isTwinAnswerRevealed) twinSelectedOption = optKey
                                             },
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .onGloballyPositioned { coords ->
+                                                    if (coords.isAttached) {
+                                                        twinInteractiveZones["opt_$optKey"] = coords.boundsInRoot()
+                                                    }
+                                                }
                                                 .testTag("twin_answer_$optKey"),
                                             shape = RoundedCornerShape(12.dp),
                                             color = when {
@@ -4716,6 +4778,9 @@ private fun FullScreenTwinQuestionComparisonView(
                                 }
 
                                 if (isTwinAnswerRevealed) {
+                                    DisposableEffect("next_twin") {
+                                        onDispose { twinInteractiveZones.remove("next_twin") }
+                                    }
                                     val resolvedSolutionText = twinData.solutionExplanation.trim().ifBlank {
                                         twinData.stepByStepCards
                                             .map { it.trim() }
@@ -4752,7 +4817,13 @@ private fun FullScreenTwinQuestionComparisonView(
                                             }
                                             Surface(
                                                 onClick = onRegenerateTwin,
-                                                modifier = Modifier.testTag("generate_next_twin_btn"),
+                                                modifier = Modifier
+                                                    .onGloballyPositioned { coords ->
+                                                        if (coords.isAttached) {
+                                                            twinInteractiveZones["next_twin"] = coords.boundsInRoot()
+                                                        }
+                                                    }
+                                                    .testTag("generate_next_twin_btn"),
                                                 shape = RoundedCornerShape(50),
                                                 color = Color(0xFF1D4ED8)
                                             ) {
@@ -4767,8 +4838,13 @@ private fun FullScreenTwinQuestionComparisonView(
                                         }
                                     }
                                 }
+
+                                Spacer(modifier = Modifier.height(if (isExpandedWide) 32.dp else 180.dp))
                             }
 
+                            DisposableEffect("reveal_twin") {
+                                onDispose { twinInteractiveZones.remove("reveal_twin") }
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -4778,7 +4854,13 @@ private fun FullScreenTwinQuestionComparisonView(
                             ) {
                                 Surface(
                                     onClick = { isTwinAnswerRevealed = !isTwinAnswerRevealed },
-                                    modifier = Modifier.testTag("reveal_twin_answer_btn"),
+                                    modifier = Modifier
+                                        .onGloballyPositioned { coords ->
+                                            if (coords.isAttached) {
+                                                twinInteractiveZones["reveal_twin"] = coords.boundsInRoot()
+                                            }
+                                        }
+                                        .testTag("reveal_twin_answer_btn"),
                                     shape = RoundedCornerShape(50),
                                     color = Color(0xFF3475F5),
                                     shadowElevation = 3.dp
@@ -4792,6 +4874,50 @@ private fun FullScreenTwinQuestionComparisonView(
                                     )
                                 }
                             }
+                        }
+
+                        if (isExpandedWide) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(0.50f)
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween,
+                                    content = questionColumnContent
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .width(1.dp)
+                                        .background(Color(0xFFC8E0EA))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.50f)
+                                        .fillMaxHeight()
+                                        .background(Color.White)
+                                        .testTag("twin_expanded_scratchpad")
+                                ) {
+                                    Text(
+                                        text = "Çözüm Alanı",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                                content = questionColumnContent
+                            )
                         }
                     }
                 }
@@ -4813,33 +4939,60 @@ private fun FullScreenTwinQuestionComparisonView(
                 onFinishTest = {},
                 onOpenReportCard = onOpenReportCard
             )
+        }
 
-            Box(modifier = Modifier.zIndex(40f)) {
-                BottomDarkNavyDrawingBar345(
-                    viewMode = BoardViewMode.FULL_PAGE,
-                    activeTool = activeTool,
-                    isZoomMagnifierEnabled = false,
-                    selectedStrokeSizeIndex = selectedStrokeSizeIndex,
-                    penThickness = penThickness,
-                    eraserMode = eraserMode,
-                    eraserThickness = eraserThickness,
-                    selectedPenColorHex = selectedPenColorHex,
-                    elapsedSeconds = session.elapsedSeconds,
-                    targetDurationSeconds = session.targetDurationSeconds,
-                    onToggleViewMode = onBackToBookReview,
-                    onSelectTool = onSelectTool,
-                    onToggleZoom = {},
-                    onSelectStrokeSize = onSelectStrokeSize,
-                    onSelectPenThickness = onSelectPenThickness,
-                    onSelectEraserMode = onSelectEraserMode,
-                    onSelectEraserThickness = onSelectEraserThickness,
-                    onSelectPenColor = onSelectPenColor,
-                    onClearCanvas = {
-                        originalTwinStrokes = emptyList()
-                        twinStrokes = emptyList()
+        Box(modifier = Modifier.zIndex(40f)) {
+            BottomDarkNavyDrawingBar345(
+                viewMode = if (isTwinExpanded) BoardViewMode.SINGLE_QUESTION else BoardViewMode.FULL_PAGE,
+                activeTool = activeTool,
+                isZoomMagnifierEnabled = isTwinZoomEnabled,
+                fingerDrawingEnabled = fingerDrawingEnabled,
+                onChangeFingerDrawing = { fingerDrawingEnabled = it },
+                selectedStrokeSizeIndex = selectedStrokeSizeIndex,
+                penThickness = penThickness,
+                eraserMode = eraserMode,
+                eraserThickness = eraserThickness,
+                selectedPenColorHex = selectedPenColorHex,
+                elapsedSeconds = session.elapsedSeconds,
+                targetDurationSeconds = session.targetDurationSeconds,
+                onToggleViewMode = {
+                    if (isTwinExpanded) {
+                        isTwinExpanded = false
+                        isTwinZoomEnabled = false
+                        twinZoomScale = 1f
+                        twinPanOffset = Offset.Zero
+                    } else {
+                        onBackToBookReview()
                     }
-                )
-            }
+                },
+                onSelectTool = { tool ->
+                    isTwinZoomEnabled = false
+                    onSelectTool(tool)
+                },
+                onToggleZoom = {
+                    if (isTwinZoomEnabled || twinZoomScale > 1.05f) {
+                        isTwinZoomEnabled = false
+                        twinZoomScale = 1f
+                        twinPanOffset = Offset.Zero
+                        sourceZoomScale = 1f
+                        sourcePanOffset = Offset.Zero
+                    } else {
+                        isTwinZoomEnabled = true
+                        twinZoomScale = 1.5f
+                    }
+                },
+                onSelectStrokeSize = onSelectStrokeSize,
+                onSelectPenThickness = onSelectPenThickness,
+                onSelectEraserMode = onSelectEraserMode,
+                onSelectEraserThickness = onSelectEraserThickness,
+                onSelectPenColor = onSelectPenColor,
+                onClearCanvas = {
+                    twinStrokes = emptyList()
+                    if (!isTwinExpanded) {
+                        originalTwinStrokes = emptyList()
+                    }
+                }
+            )
         }
 
         BoxWithConstraints(
@@ -4852,7 +5005,8 @@ private fun FullScreenTwinQuestionComparisonView(
                 twinQuestionCard(
                     Modifier
                         .fillMaxSize()
-                        .testTag("twin_studio_question_pane")
+                        .testTag("twin_studio_question_pane"),
+                    isWideScreen
                 )
             } else if (isWideScreen) {
                 // Tablet / Wide: Test Sorusu on the LEFT, İkiz Sorusu on the RIGHT (clean natural LTR order)
@@ -4872,7 +5026,8 @@ private fun FullScreenTwinQuestionComparisonView(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .testTag("twin_studio_question_pane")
+                            .testTag("twin_studio_question_pane"),
+                        false
                     )
                 }
             } else {
@@ -4943,7 +5098,8 @@ private fun FullScreenTwinQuestionComparisonView(
                             Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .testTag("twin_studio_question_pane")
+                                .testTag("twin_studio_question_pane"),
+                            false
                         )
                     } else {
                         sourceQuestionCard(
@@ -5654,12 +5810,32 @@ private fun TwinQuestionInkCanvas(
     eraserMode: EraserMode = EraserMode.STROKE,
     eraserThickness: Float = 42f,
     selectedPenColorHex: Long,
+    fingerDrawingEnabled: Boolean = false,
+    zoomScale: Float = 1f,
+    panOffset: Offset = Offset.Zero,
+    isZoomMagnifierEnabled: Boolean = false,
+    onZoomTransform: (Float, Offset) -> Unit = { _, _ -> },
+    scratchpadStartFraction: Float? = null,
+    interactiveZones: Map<String, Rect> = emptyMap(),
+    canvasTestTag: String = "twin_ink_canvas",
     content: @Composable BoxScope.() -> Unit
 ) {
     val livePath = remember { Path() }
     val livePoints = remember { mutableListOf<Offset>() }
+    val livePressures = remember { mutableListOf<Float>() }
+    var liveTool by remember { mutableStateOf(activeTool) }
+    var hardwareEraser by remember { mutableStateOf(false) }
+    var canvasRootOffset by remember { mutableStateOf(Offset.Zero) }
     val drawTick = remember { mutableIntStateOf(0) }
     val latestStrokes by rememberUpdatedState(strokes)
+    val latestActiveTool by rememberUpdatedState(activeTool)
+    val latestZoomScale by rememberUpdatedState(zoomScale)
+    val latestPanOffset by rememberUpdatedState(panOffset)
+    val latestIsZoomMagnifier by rememberUpdatedState(isZoomMagnifierEnabled)
+    val latestFingerDrawing by rememberUpdatedState(fingerDrawingEnabled)
+    val latestScratchpadFraction by rememberUpdatedState(scratchpadStartFraction)
+    val latestInteractiveZones by rememberUpdatedState(interactiveZones)
+    val latestOnZoomTransform by rememberUpdatedState(onZoomTransform)
     val strokeWidth = penThicknessToPx(penThickness)
     val highlighterWidth = penThicknessToPx(penThickness, isHighlighter = true)
     val eraserWidth = eraserThicknessToPx(eraserThickness)
@@ -5671,6 +5847,73 @@ private fun TwinQuestionInkCanvas(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    canvasRootOffset = coords.positionInRoot()
+                }
+            }
+            .pointerInput(activeTool, isZoomMagnifierEnabled, fingerDrawingEnabled) {
+                awaitEachGesture {
+                    var hadNavigationGesture = false
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val fingers = event.changes.filter {
+                            it.pressed && it.type == PointerType.Touch
+                        }
+                        val stylusPressed = event.changes.any {
+                            it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
+                        }
+                        if (stylusPressed) {
+                            event.changes.filter { it.type == PointerType.Touch }
+                                .forEach { it.consume() }
+                        }
+                        val pinch = StylusInputPolicy.usePinch(fingers.size, stylusPressed)
+                        val oneFingerPan = !pinch && fingers.size == 1 && !stylusPressed &&
+                            latestZoomScale > 1.02f &&
+                            (latestActiveTool == DrawingTool.HAND_PAN || latestIsZoomMagnifier)
+                        if (pinch || oneFingerPan) {
+                            val pan = event.calculatePan()
+                            val scaleChange = if (pinch) {
+                                event.calculateZoom().takeIf { it.isFinite() && it > 0f } ?: 1f
+                            } else 1f
+                            val curScale = latestZoomScale.coerceIn(1f, 3f)
+                            val curPan = latestPanOffset
+                            val nextScale = (curScale * scaleChange).coerceIn(1f, 3f)
+                            val viewportCenter = Offset(size.width / 2f, size.height / 2f)
+                            val focus = if (pinch) {
+                                event.calculateCentroid(useCurrent = false)
+                            } else {
+                                viewportCenter
+                            }
+                            val factor = nextScale / curScale.coerceAtLeast(1f)
+                            val proposed = curPan + pan +
+                                (focus - viewportCenter - curPan) * (1f - factor)
+                            val maxX = (size.width * (nextScale - 1f) / 2f).coerceAtLeast(0f)
+                            val maxY = (size.height * (nextScale - 1f) / 2f).coerceAtLeast(0f)
+                            val clampedPan = if (nextScale <= 1.02f) {
+                                Offset.Zero
+                            } else {
+                                Offset(
+                                    proposed.x.coerceIn(-maxX, maxX),
+                                    proposed.y.coerceIn(-maxY, maxY)
+                                )
+                            }
+                            latestOnZoomTransform(nextScale, clampedPan)
+                            hadNavigationGesture = true
+                        }
+                        if (hadNavigationGesture && !stylusPressed) {
+                            event.changes.filter { it.type == PointerType.Touch }
+                                .forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+            .motionEventSpy { event ->
+                hardwareEraser = (0 until event.pointerCount).any { i ->
+                    StylusInputPolicy.isHardwareEraser(event.getToolType(i), event.buttonState)
+                }
+            }
             .then(
                 if (canDraw) {
                     Modifier.pointerInput(
@@ -5679,39 +5922,210 @@ private fun TwinQuestionInkCanvas(
                         eraserMode,
                         eraserThickness,
                         selectedStrokeSizeIndex,
-                        selectedPenColorHex
+                        selectedPenColorHex,
+                        fingerDrawingEnabled,
+                        scratchpadStartFraction
                     ) {
                         awaitPointerEventScope {
+                            var queuedPenDown: PointerInputChange? = null
                             while (true) {
-                                val downEvent = awaitPointerEvent(PointerEventPass.Initial)
-                                val stylusDown = downEvent.changes.firstOrNull {
-                                    it.pressed && !it.previousPressed &&
-                                        it.type == PointerType.Stylus && !it.isConsumed
-                                } ?: continue
+                                fun toCanvasPoint(viewportPos: Offset): Offset =
+                                    BoardInkCoordinates.toDocument(
+                                        viewportPoint = viewportPos,
+                                        viewportSize = Size(
+                                            size.width.toFloat(),
+                                            size.height.toFloat()
+                                        ),
+                                        scale = latestZoomScale,
+                                        pan = latestPanOffset,
+                                        scrollY = 0f
+                                    )
 
-                                stylusDown.consume()
-                                downEvent.changes.filter { it.type == PointerType.Touch }
-                                    .forEach { it.consume() }
+                                val downEventChanges: List<PointerInputChange>
+                                val down = if (queuedPenDown != null) {
+                                    downEventChanges = emptyList()
+                                    queuedPenDown
+                                } else {
+                                    val downEvent = awaitPointerEvent(PointerEventPass.Initial)
+                                    downEventChanges = downEvent.changes
+                                    val stylusDown = downEvent.changes.firstOrNull {
+                                        it.pressed && !it.previousPressed && !it.isConsumed &&
+                                            (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
+                                    }
+                                    stylusDown ?: downEvent.changes.firstOrNull { candidate ->
+                                        if (!candidate.pressed || candidate.previousPressed ||
+                                            candidate.isConsumed || candidate.type != PointerType.Touch ||
+                                            latestIsZoomMagnifier
+                                        ) {
+                                            false
+                                        } else {
+                                            val singleFingerOnly = downEvent.changes.count { p ->
+                                                p.pressed && p.type == PointerType.Touch
+                                            } == 1 && downEvent.changes.none { p ->
+                                                p.pressed && (p.type == PointerType.Stylus || p.type == PointerType.Eraser)
+                                            }
+                                            if (!singleFingerOnly) {
+                                                false
+                                            } else {
+                                                val frac = latestScratchpadFraction
+                                                val docPt = toCanvasPoint(candidate.position)
+                                                val inScratchpad = frac != null &&
+                                                    size.width > 0 &&
+                                                    docPt.x >= size.width * frac + 2f
+                                                val rootPt = canvasRootOffset + candidate.position
+                                                val hitsInteractive = latestInteractiveZones.values.any { rect ->
+                                                    rect.contains(rootPt)
+                                                }
+                                                inScratchpad || (latestFingerDrawing && !hitsInteractive)
+                                            }
+                                        }
+                                    }
+                                }
+                                queuedPenDown = null
+                                if (down == null) continue
 
-                                val activeId = stylusDown.id
+                                val isStylusPointer = down.type == PointerType.Stylus ||
+                                    down.type == PointerType.Eraser
+                                down.consume()
+                                if (isStylusPointer) {
+                                    downEventChanges.filter { it.type == PointerType.Touch }
+                                        .forEach { it.consume() }
+                                }
+
+                                val startPt = toCanvasPoint(down.position)
+                                liveTool = if ((hardwareEraser && isStylusPointer) ||
+                                    down.type == PointerType.Eraser
+                                ) {
+                                    DrawingTool.ERASER
+                                } else {
+                                    activeTool
+                                }
+
+                                var workingStrokes = latestStrokes
+                                fun commitSegment(toolForSegment: DrawingTool) {
+                                    if (livePoints.isEmpty()) return
+                                    val pts = livePoints.toMutableList()
+                                    val prs = livePressures.toMutableList()
+                                    if (pts.size == 1) {
+                                        pts.add(pts.first() + Offset(0.05f, 0.05f))
+                                        prs.add(prs.first())
+                                    }
+                                    val segIsEraser = toolForSegment == DrawingTool.ERASER
+                                    val segIsHighlighter = toolForSegment == DrawingTool.HIGHLIGHTER
+                                    if (segIsEraser && eraserMode == EraserMode.STROKE) {
+                                        val remaining = workingStrokes.filterNot { s ->
+                                            !s.isEraser && doesEraserTouchStroke(s, pts, eraserWidth)
+                                        }
+                                        workingStrokes = if (remaining.any { !it.isEraser }) {
+                                            remaining
+                                        } else {
+                                            emptyList()
+                                        }
+                                        onStrokesChange(workingStrokes)
+                                    } else if (segIsEraser) {
+                                        if (workingStrokes.any { !it.isEraser }) {
+                                            workingStrokes = workingStrokes + DrawStroke(
+                                                points = pts,
+                                                colorHex = 0x00000000L,
+                                                strokeWidthPx = eraserWidth,
+                                                isEraser = true
+                                            )
+                                            onStrokesChange(workingStrokes)
+                                        }
+                                    } else {
+                                        workingStrokes = workingStrokes + DrawStroke(
+                                            points = pts,
+                                            colorHex = selectedPenColorHex,
+                                            strokeWidthPx = if (segIsHighlighter) {
+                                                highlighterWidth
+                                            } else {
+                                                strokeWidth
+                                            },
+                                            isSmartShape = toolForSegment == DrawingTool.SMART_SHAPE,
+                                            isEraser = false,
+                                            isHighlighter = segIsHighlighter,
+                                            pressureSamples = if (!segIsHighlighter &&
+                                                toolForSegment != DrawingTool.SMART_SHAPE
+                                            ) {
+                                                prs
+                                            } else {
+                                                emptyList()
+                                            }
+                                        )
+                                        onStrokesChange(workingStrokes)
+                                    }
+                                }
+
+                                val activeId = down.id
                                 livePoints.clear()
-                                livePoints.add(stylusDown.position)
+                                livePressures.clear()
+                                livePoints.add(startPt)
+                                livePressures.add(if (isStylusPointer) down.pressure else 1f)
                                 livePath.reset()
-                                livePath.moveTo(stylusDown.position.x, stylusDown.position.y)
-                                livePath.lineTo(stylusDown.position.x + 0.1f, stylusDown.position.y + 0.1f)
+                                livePath.moveTo(startPt.x, startPt.y)
+                                livePath.lineTo(startPt.x + 0.1f, startPt.y + 0.1f)
                                 drawTick.intValue++
 
-                                var previousPoint = stylusDown.position
+                                var previousPoint = startPt
+                                var cancelled = false
                                 try {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        event.changes.filter { it.type == PointerType.Touch }
-                                            .forEach { it.consume() }
+                                        if (isStylusPointer) {
+                                            event.changes.filter { it.type == PointerType.Touch }
+                                                .forEach { it.consume() }
+                                        }
                                         val active = event.changes.firstOrNull { it.id == activeId }
-                                            ?: break
-                                        val currentPoint = active.position
+                                        if (active == null) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        val touchCount = event.changes.count {
+                                            it.pressed && it.type == PointerType.Touch
+                                        }
+                                        if (!isStylusPointer &&
+                                            (touchCount >= 2 || event.changes.any {
+                                                it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
+                                            })
+                                        ) {
+                                            queuedPenDown = event.changes.firstOrNull {
+                                                it.pressed && !it.previousPressed && !it.isConsumed &&
+                                                    (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
+                                            }
+                                            cancelled = true
+                                            break
+                                        }
+                                        if (active.isConsumed && active.pressed) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        val currentPoint = toCanvasPoint(active.position)
+                                        val nextTool = if ((hardwareEraser && isStylusPointer) ||
+                                            active.type == PointerType.Eraser
+                                        ) {
+                                            DrawingTool.ERASER
+                                        } else {
+                                            activeTool
+                                        }
+                                        if (active.pressed && nextTool != liveTool) {
+                                            commitSegment(liveTool)
+                                            liveTool = nextTool
+                                            livePoints.clear()
+                                            livePressures.clear()
+                                            livePoints.add(currentPoint)
+                                            livePressures.add(
+                                                if (isStylusPointer) active.pressure else 1f
+                                            )
+                                            livePath.reset()
+                                            livePath.moveTo(currentPoint.x, currentPoint.y)
+                                            previousPoint = currentPoint
+                                            drawTick.intValue++
+                                        }
                                         if ((currentPoint - previousPoint).getDistance() >= 0.5f) {
                                             livePoints.add(currentPoint)
+                                            livePressures.add(
+                                                if (isStylusPointer) active.pressure else 1f
+                                            )
                                             val midpointX = (previousPoint.x + currentPoint.x) * 0.5f
                                             val midpointY = (previousPoint.y + currentPoint.y) * 0.5f
                                             livePath.quadraticTo(
@@ -5727,34 +6141,12 @@ private fun TwinQuestionInkCanvas(
                                         active.consume()
                                     }
 
-                                    if (livePoints.isNotEmpty()) {
-                                        val isEraser = activeTool == DrawingTool.ERASER
-                                        val isHighlighter = activeTool == DrawingTool.HIGHLIGHTER
-                                        if (isEraser && eraserMode == EraserMode.STROKE) {
-                                            val ptsSnapshot = livePoints.toList()
-                                            val remaining = latestStrokes.filterNot { s ->
-                                                !s.isEraser && doesEraserTouchStroke(s, ptsSnapshot, eraserWidth)
-                                            }
-                                            onStrokesChange(if (remaining.any { !it.isEraser }) remaining else emptyList())
-                                        } else {
-                                            onStrokesChange(
-                                                latestStrokes + DrawStroke(
-                                                    points = livePoints.toList(),
-                                                    colorHex = if (isEraser) 0x00000000L else selectedPenColorHex,
-                                                    strokeWidthPx = when {
-                                                        isEraser -> eraserWidth
-                                                        isHighlighter -> highlighterWidth
-                                                        else -> strokeWidth
-                                                    },
-                                                    isSmartShape = activeTool == DrawingTool.SMART_SHAPE,
-                                                    isEraser = isEraser,
-                                                    isHighlighter = isHighlighter
-                                                )
-                                            )
-                                        }
+                                    if (!cancelled) {
+                                        commitSegment(liveTool)
                                     }
                                 } finally {
                                     livePoints.clear()
+                                    livePressures.clear()
                                     livePath.reset()
                                     drawTick.intValue++
                                 }
@@ -5766,63 +6158,105 @@ private fun TwinQuestionInkCanvas(
                 }
             )
     ) {
-        content()
-
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-        ) {
-            val tick = drawTick.intValue
-            val hidingStrokeEraser = activeTool == DrawingTool.ERASER &&
-                eraserMode == EraserMode.STROKE &&
-                livePoints.isNotEmpty()
-            strokes.forEach { s ->
-                if (!hidingStrokeEraser || s.isEraser || !doesEraserTouchStroke(s, livePoints, eraserWidth)) {
-                    drawSmoothStroke(s)
+                .graphicsLayer {
+                    scaleX = zoomScale
+                    scaleY = zoomScale
+                    translationX = panOffset.x
+                    translationY = panOffset.y
                 }
-            }
-            if (tick >= 0 && livePoints.isNotEmpty()) {
-                val isEraser = activeTool == DrawingTool.ERASER
-                val isHighlighter = activeTool == DrawingTool.HIGHLIGHTER
-                if (isEraser && eraserMode == EraserMode.STROKE) {
-                    drawCircle(
-                        color = Color(0xFF3475F5).copy(alpha = 0.85f),
-                        radius = eraserWidth / 2f,
-                        center = livePoints.last(),
-                        style = Stroke(width = 1.5.dp.toPx())
-                    )
-                } else {
-                    val liveWidth = when {
-                        isEraser -> eraserWidth
-                        isHighlighter -> highlighterWidth
-                        else -> strokeWidth
+        ) {
+            content()
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .testTag(canvasTestTag)
+                    .semantics {
+                        stateDescription = "strokes:${strokes.count { !it.isEraser }}"
                     }
-                    val liveColor = when {
-                        isEraser -> Color.Transparent
-                        isHighlighter -> Color(selectedPenColorHex).copy(alpha = 0.36f)
-                        else -> Color(selectedPenColorHex)
+            ) {
+                val tick = drawTick.intValue
+                val isLiveEraser = liveTool == DrawingTool.ERASER && livePoints.isNotEmpty()
+                val hidingStrokeEraser = isLiveEraser && eraserMode == EraserMode.STROKE
+                strokes.forEach { s ->
+                    if (!hidingStrokeEraser || s.isEraser || !doesEraserTouchStroke(s, livePoints, eraserWidth)) {
+                        drawSmoothStroke(s)
                     }
-                    val liveBlend = if (isEraser) BlendMode.Clear else BlendMode.SrcOver
-                    if (livePoints.size == 1) {
+                }
+                if (tick >= 0 && livePoints.isNotEmpty()) {
+                    val isEraser = liveTool == DrawingTool.ERASER
+                    val isHighlighter = liveTool == DrawingTool.HIGHLIGHTER
+                    if (isEraser) {
+                        if (eraserMode == EraserMode.AREA) {
+                            if (livePoints.size >= 2) {
+                                drawPath(
+                                    path = livePath,
+                                    color = Color.Transparent,
+                                    style = Stroke(
+                                        width = eraserWidth,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    ),
+                                    blendMode = BlendMode.Clear
+                                )
+                            } else {
+                                drawCircle(
+                                    color = Color.Transparent,
+                                    radius = eraserWidth / 2f,
+                                    center = livePoints.first(),
+                                    blendMode = BlendMode.Clear
+                                )
+                            }
+                        }
                         drawCircle(
-                            color = liveColor,
-                            radius = liveWidth / 2f,
-                            center = livePoints.first(),
-                            blendMode = liveBlend
+                            color = Color(0xFF3475F5).copy(alpha = 0.85f),
+                            radius = eraserWidth / 2f,
+                            center = livePoints.last(),
+                            style = Stroke(width = 1.5.dp.toPx())
                         )
                     } else {
-                        val smoothPath = buildSmoothInkPath(livePoints, activeTool == DrawingTool.SMART_SHAPE)
-                        drawPath(
-                            path = smoothPath,
-                            color = liveColor,
-                            style = Stroke(
-                                width = liveWidth,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            ),
-                            blendMode = liveBlend
-                        )
+                        val liveWidth = if (isHighlighter) highlighterWidth else strokeWidth
+                        val liveColor = if (isHighlighter) {
+                            Color(selectedPenColorHex).copy(alpha = 0.36f)
+                        } else {
+                            Color(selectedPenColorHex)
+                        }
+                        if (livePoints.size == 1) {
+                            drawCircle(
+                                color = liveColor,
+                                radius = liveWidth / 2f,
+                                center = livePoints.first()
+                            )
+                        } else if (!isHighlighter &&
+                            liveTool != DrawingTool.SMART_SHAPE &&
+                            livePressures.size == livePoints.size &&
+                            hasStylusPressureVariation(livePressures)
+                        ) {
+                            drawPressureInkSegments(
+                                points = livePoints,
+                                pressureSamples = livePressures,
+                                color = liveColor,
+                                baseWidth = strokeWidth
+                            )
+                        } else {
+                            val smoothPath = buildSmoothInkPath(
+                                livePoints,
+                                liveTool == DrawingTool.SMART_SHAPE
+                            )
+                            drawPath(
+                                path = smoothPath,
+                                color = liveColor,
+                                style = Stroke(
+                                    width = liveWidth,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
                     }
                 }
             }

@@ -2,7 +2,7 @@ name: Build & Release APK
 
 on:
   push:
-    branches: [main]
+    branches: ['release/1.5.6-from-1.5.1']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -157,6 +157,51 @@ jobs:
           test -n "$APK_PATH" || { echo "Release APK was not produced."; exit 1; }
           cp "$APK_PATH" "out/SoruLab-v${VERSION_NAME}.apk"
 
+      - name: Verify upgrade from published 1.5.1 APK
+        run: |
+          curl --fail --location --retry 3 'https://github.com/Furknsss/SoruLab/releases/download/v1.5.1-preview-20261122/SoruLab-v1.5.1.apk' -o old.apk
+          echo '169bc8c1cfa3d198a02cc9fecff77d7f110bd9fced82d404f09493bea1339f81  old.apk' | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          new=out/SoruLab-v1.5.6.apk
+          "$tools/apksigner" verify --print-certs old.apk > old-cert.txt
+          "$tools/apksigner" verify --print-certs "$new" > new-cert.txt
+          diff <(grep 'certificate SHA-256 digest:' old-cert.txt) <(grep 'certificate SHA-256 digest:' new-cert.txt)
+          for apk in old.apk "$new"; do
+            "$tools/aapt" dump badging "$apk" | head -n 1
+          done
+          python3 - <<'PY'
+          import os, re, subprocess
+          aapt = os.path.join(os.environ["ANDROID_HOME"], "build-tools/36.0.0/aapt")
+          def info(path):
+              line = subprocess.check_output([aapt, "dump", "badging", path], text=True).splitlines()[0]
+              return re.search(r"name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", line).groups()
+          old, new = info("old.apk"), info("out/SoruLab-v1.5.6.apk")
+          assert old[0] == new[0] == "com.aistudio.sorulab.ykslab"
+          assert int(new[1]) > int(old[1])
+          assert new[2] == "1.5.6"
+          PY
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test signed in-place update offline
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/release-upgrade-qa.sh
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-upgrade-evidence
+          path: qa-output/
+          if-no-files-found: ignore
+
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -173,7 +218,9 @@ jobs:
           body: |
             ## 📐 SoruLab v${{ steps.app_version.outputs.version_name }} Release
             - Tam otomatik Android Release APK derlemesi hazır.
-            - Google Stitch tasarım dili, soru kesici ve YKS hazırlık sistemi aktif.
+            - 1.5.1 kaynak tabanı korunarak ana ekran ve alt navigasyon yenilendi.
+            - Yayındaki 1.5.1 APK ile imza, paket ve emülatörde yerinde güncelleme kontrolü.
+          target_commitish: ${{ github.sha }}
           make_latest: true
           files: out/*.apk
         env:

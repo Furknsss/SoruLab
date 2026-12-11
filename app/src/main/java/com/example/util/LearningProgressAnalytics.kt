@@ -189,3 +189,8 @@ internal object LearningProgressAnalytics {
     private val options = setOf("A", "B", "C", "D", "E")
     private fun normalize(value: String) = LearningOutcomeCatalog.normalized(value)
 }
+
+internal fun isExamAttempt(id: String) = id.startsWith("deneme_v147_") || id.startsWith("mock_")
+
+internal val ProgressCounts.recoverableNet: Double
+    get() = wrong * 1.25 + blank

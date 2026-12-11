@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.util.isExamAttempt
+import com.example.util.recoverableNet
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -64,17 +67,22 @@ import java.util.*
 fun IstatistiklerimScreen(
     testResults: List<TestResultRecord>,
     customQuestionsCount: Int,
+    initial: Triple<ExamType, String, Boolean>? = null,
     onInspectResult: (TestResultRecord) -> Unit
 ) {
-    var selectedExam by remember { mutableStateOf(ExamType.TYT) }
-    var selectedSubjectId by remember { mutableStateOf<String?>(null) }
+    var selectedExam by remember { mutableStateOf(initial?.first ?: ExamType.TYT) }
+    var examsOnly by remember { mutableStateOf(initial?.third) }
+    var historyLimit by remember(selectedExam, examsOnly) { mutableIntStateOf(10) }
+    var selectedSubjectId by remember { mutableStateOf(initial?.second) }
     var expandedTopicId by remember(selectedExam, selectedSubjectId) { mutableStateOf<String?>(null) }
     var recentOnly by remember { mutableStateOf(false) }
     val openedAt = remember { System.currentTimeMillis() }
-    val calculatedProgress by key(testResults, selectedExam, recentOnly) {
+    val calculatedProgress by key(testResults, selectedExam, recentOnly, examsOnly) {
         produceState<LearningProgressReport?>(null) {
             value = withContext(Dispatchers.Default) {
-                LearningProgressAnalytics.calculate(testResults, selectedExam,
+                val scope = examsOnly
+                val scoped = if (scope == null) testResults else testResults.filter { isExamAttempt(it.testId) == scope }
+                LearningProgressAnalytics.calculate(scoped, selectedExam,
                     if (recentOnly) openedAt - 30L * 24 * 60 * 60 * 1000 else null)
             }
         }
@@ -193,6 +201,14 @@ fun IstatistiklerimScreen(
         }
 
         item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(null to "Tümü", false to "Testler", true to "Denemeler").forEach { (scope, label) ->
+                    FilterChip(selected = examsOnly == scope, onClick = { examsOnly = scope }, label = { Text(label) })
+                }
+            }
+        }
+
+        item {
             StatsOverviewCard(
                 exam = selectedExam,
                 testCount = progress.attemptCount,
@@ -205,6 +221,30 @@ fun IstatistiklerimScreen(
                 net = totalNet,
                 questionPoolCount = customQuestionsCount
             )
+        }
+
+        if (totalGradedQuestions > 0) item {
+            val tr = Locale.forLanguageTag("tr-TR")
+            val weakest = progress.subjects.flatMap { it.children }.filter { it.classified && it.counts.recoverableNet > 0 }
+                .sortedByDescending { it.counts.recoverableNet }.take(3)
+            val history = examResults.mapNotNull { it.counts?.net }.take(5).reversed()
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF))) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Net gelişimi ve hata analizi", fontWeight = FontWeight.Bold, color = SoruLabInkBlack)
+                    if (history.size > 1) {
+                        Text("Son ${history.size} sonuç • Eskiden yeniye", color = SoruLabSlateMuted)
+                        Text(history.joinToString(" → ") { String.format(tr, "%.2f", it) }, color = SoruLabRoyalBlue)
+                    }
+                    Text("Yanlışlardan ${String.format(tr, "%.2f", totalWrong * 1.25)} • Boşlardan $totalEmpty net kayıp")
+                    Text("Tüm puanlanan sorular doğru olsaydı kazanılacak toplam net. Tekrarlar dahildir.", fontSize = 12.sp)
+                    weakest.forEach { topic ->
+                        Text("${topic.label} • ${topic.counts.wrong} yanlış, ${topic.counts.blank} boş", fontWeight = FontWeight.SemiBold)
+                    }
+                    weakest.firstOrNull()?.let {
+                        Text("Bugünkü öneri • ${it.label} konusundaki yanlışları incele, sonra kısa bir tekrar testi çöz.")
+                    }
+                }
+            }
         }
 
         item {
@@ -363,7 +403,7 @@ fun IstatistiklerimScreen(
                 EmptyStatsMessage("${selectedExam.name} için henüz tamamlanmış test yok.")
             }
         } else {
-            items(examResults, key = { "stats_result_card_${it.id}" }) { attempt ->
+            items(examResults.take(historyLimit), key = { "stats_result_card_${it.id}" }) { attempt ->
                 val res = attempt.record
                 val detail = attempt.counts
                 val dateStr = res.createdAt?.toDate()?.let { dateFormat.format(it) } ?: "Tarih bilgisi yok"
@@ -411,11 +451,12 @@ fun IstatistiklerimScreen(
                             Text(
                                 text = run {
                                     if (detail == null) "$dateStr\nSoru/yanıt ayrıntısı eksik"
-                                    else "$dateStr\n${detail.correct} doğru • ${detail.wrong} yanlış • ${detail.blank} boş"
+                                    else "$dateStr\n${detail.correct} doğru • ${detail.wrong} yanlış • ${detail.blank} boş" +
+                                        "\n${detail.net?.let { String.format(Locale.forLanguageTag("tr-TR"), "%.2f net", it) } ?: "Puanlanmadı"} • ${res.durationSeconds / 60} dk ${res.durationSeconds % 60} sn"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = SoruLabSlateMuted,
-                                maxLines = 2
+                                maxLines = 4
                             )
                         }
                         Icon(
@@ -425,6 +466,9 @@ fun IstatistiklerimScreen(
                         )
                     }
                 }
+            }
+            if (examResults.size > historyLimit) item {
+                TextButton(onClick = { historyLimit += 10 }) { Text("Daha eski sonuçları göster") }
             }
         }
     }

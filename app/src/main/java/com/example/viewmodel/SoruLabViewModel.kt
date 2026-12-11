@@ -1,5 +1,9 @@
 package com.example.viewmodel
 
+import com.example.util.answerOutcome
+import com.example.util.AnswerOutcome
+import com.example.util.retryItems
+
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
@@ -185,7 +189,8 @@ data class ActiveSolvingSession(
     val currentQuestionIndex: Int = 0,
     val selectedAnswers: Map<Int, String> = emptyMap(),
     val elapsedSeconds: Int = 0,
-    val durationLimitSeconds: Int = 0
+    val durationLimitSeconds: Int = 0,
+    val openReport: Boolean = false
 )
 
 class SoruLabViewModel(
@@ -1347,7 +1352,11 @@ class SoruLabViewModel(
         auth?.signOut()
     }
 
+    var statsTarget: Triple<ExamType, String, Boolean>? = null
+        private set
+
     fun selectTab(tab: MainNavTab) {
+        statsTarget = null
         _selectedTab.value = tab
         _selectedTopic.value = null
         _showPdfCropperStudio.value = false
@@ -1804,7 +1813,7 @@ class SoruLabViewModel(
             viewMode = initialViewMode,
             isReviewMode = isReviewMode,
             isOpticalFormDrawerOpen = openOpticalFormFirst,
-            isStatsDrawerOpen = isReviewMode,
+            openReport = isReviewMode,
             isQuestionMapDrawerOpen = false,
             currentQuestionIndex = safeQuestionIdx,
             selectedAnswers = parsedAnswers,
@@ -2244,32 +2253,34 @@ class SoruLabViewModel(
         )
     }
 
+    fun retryCurrentMistakes() {
+        val session = _activeSession.value ?: return
+        if (!session.isReviewMode) return
+        val items = retryItems(session.testItem.questions, session.selectedAnswers)
+        if (items.isEmpty()) return
+        val topic = SoruLabCatalog.resolveTopicForRecord(session.subjectId, session.topicId, session.topicName)
+            ?: return showBanner("Tekrar için test konusu bulunamadı.")
+        val title = "${session.subjectName} • Tekrar (${items.size} soru)"
+        startSolvingSession(topic, session.testItem.copy(
+            id = "retry_${UUID.randomUUID()}", title = title, fullTitle = title,
+            questions = items.map { it.copy(badgeTitle = title) }
+        ))
+    }
+
     fun finishActiveTestAndReview() {
         val cur = _activeSession.value ?: return
+        if (cur.isReviewMode) return
         timerJob?.cancel()
         val finalDuration = _elapsedSeconds.value.coerceAtLeast(1)
-
-        var correct = 0
-        var wrong = 0
-        var empty = 0
-        var ungraded = 0
+        _elapsedSeconds.value = finalDuration
+        val counts = cur.testItem.questions.groupingBy { answerOutcome(it, cur.selectedAnswers) }.eachCount()
+        val correct = counts[AnswerOutcome.CORRECT] ?: 0
+        val wrong = counts[AnswerOutcome.WRONG] ?: 0
+        val empty = counts[AnswerOutcome.BLANK] ?: 0
+        val ungraded = counts[AnswerOutcome.UNGRADED] ?: 0
         val jsonObj = JSONObject()
-
-        cur.testItem.questions.forEach { q ->
-            val chosen = cur.selectedAnswers[q.number]
-            if (!q.answerKeyVerified) {
-                ungraded++
-                if (!chosen.isNullOrBlank()) jsonObj.put(q.number.toString(), chosen)
-            } else if (chosen.isNullOrBlank()) {
-                empty++
-            } else {
-                jsonObj.put(q.number.toString(), chosen)
-                if (chosen == q.correctOption) {
-                    correct++
-                } else {
-                    wrong++
-                }
-            }
+        cur.selectedAnswers.forEach { (number, answer) ->
+            if (answer.isNotBlank()) jsonObj.put(number.toString(), answer)
         }
 
         val testNumber = cur.testItem.id.substringAfterLast("_test_").toIntOrNull()
@@ -2282,6 +2293,7 @@ class SoruLabViewModel(
             isReviewMode = true,
             isOpticalFormDrawerOpen = false,
             isStatsDrawerOpen = false,
+            openReport = true,
             elapsedSeconds = finalDuration
         )
 
@@ -2322,7 +2334,7 @@ class SoruLabViewModel(
                     repository.saveTestResult(record.copy(userId = firebaseUid))
                     showBanner("Test tamamlandı: ${correct}D • ${wrong}Y • ${empty}B")
                 } catch (_: Exception) {
-                    showBanner("Test tamamlandı: ${correct}D • ${wrong}Y • ${empty}B")
+                    showBanner("Sonuç cihazda kaydedildi, buluta aktarılamadı.")
                 }
             }
         } else {
@@ -2331,6 +2343,9 @@ class SoruLabViewModel(
     }
 
     fun navigateFromReviewToStats() {
+        statsTarget = _activeSession.value?.let {
+            Triple(it.examType, it.subjectId, com.example.util.isExamAttempt(it.testItem.id))
+        }
         timerJob?.cancel()
         _activeSession.value = null
         _activeTestQuestions.value = emptyList()

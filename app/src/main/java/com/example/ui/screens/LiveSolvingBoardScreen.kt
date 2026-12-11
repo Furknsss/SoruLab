@@ -2,6 +2,9 @@
 
 package com.example.ui.screens
 
+import com.example.util.answerOutcome
+import com.example.util.AnswerOutcome
+
 import android.view.MotionEvent
 import androidx.compose.ui.input.pointer.motionEventSpy
 import android.app.Activity
@@ -853,6 +856,7 @@ fun LiveSolvingBoardScreen(
     onGoToStatsTab: () -> Unit,
     onAskAiForQuestion: (YksQuestion) -> Unit,
     onSolveTwinTest: () -> Unit = {},
+    onRetryMissed: () -> Unit = {},
     onStrengthenFromFrequency: (com.example.util.FrequencyPracticeTarget) -> Unit = {},
     onGenerateTwinQuestion: (YksQuestion, (TwinQuestionModalData) -> Unit) -> Unit = { _, _ -> },
     onGenerateSolutionForQuestion: (YksQuestion, (String) -> Unit) -> Unit = { _, _ -> },
@@ -889,6 +893,7 @@ fun LiveSolvingBoardScreen(
                 onGoToStatsTab = onGoToStatsTab,
                 onAskAiForQuestion = onAskAiForQuestion,
                 onSolveTwinTest = onSolveTwinTest,
+                onRetryMissed = onRetryMissed,
                 onStrengthenFromFrequency = onStrengthenFromFrequency,
                 onGenerateTwinQuestion = onGenerateTwinQuestion,
                 onGenerateSolutionForQuestion = onGenerateSolutionForQuestion,
@@ -928,6 +933,7 @@ private fun LiveSolvingBoardContent(
     onGoToStatsTab: () -> Unit,
     onAskAiForQuestion: (YksQuestion) -> Unit,
     onSolveTwinTest: () -> Unit = {},
+    onRetryMissed: () -> Unit = {},
     onStrengthenFromFrequency: (com.example.util.FrequencyPracticeTarget) -> Unit = {},
     onGenerateTwinQuestion: (YksQuestion, (TwinQuestionModalData) -> Unit) -> Unit = { _, _ -> },
     onGenerateSolutionForQuestion: (YksQuestion, (String) -> Unit) -> Unit = { _, _ -> },
@@ -1020,7 +1026,7 @@ private fun LiveSolvingBoardContent(
 
     // Sub-screens inside LiveSolvingBoardScreen:
     // 1. Full-Screen Report Card ("▸ Başarı Durumuna Git" / Karne)
-    var showFullReportCardScreen by remember(session.testItem.id) { mutableStateOf(false) }
+    var showFullReportCardScreen by remember(session.testItem.id, session.isReviewMode) { mutableStateOf(session.openReport) }
     var showFrequencyFromDrawer by remember(session.testItem.id) { mutableStateOf(false) }
     var showFinishConfirmation by remember(session.testItem.id) { mutableStateOf(false) }
     val screenContext = LocalContext.current
@@ -1166,21 +1172,15 @@ private fun LiveSolvingBoardContent(
         }
     }
 
-    // Compute Doğru / Yanlış / Boş counts for Review Mode & Karne
-    val correctCount = remember(questions, session.selectedAnswers) {
-        questions.count { q -> q.answerKeyVerified && session.selectedAnswers[q.number] == q.correctOption }
+    val groups = remember(questions, session.selectedAnswers) {
+        questions.groupBy { answerOutcome(it, session.selectedAnswers) }
     }
-    val wrongCount = remember(questions, session.selectedAnswers) {
-        questions.count { q ->
-            val chosen = session.selectedAnswers[q.number]
-            q.answerKeyVerified && !chosen.isNullOrBlank() && chosen != q.correctOption
-        }
-    }
-    val ungradedCount = remember(questions, session.selectedAnswers) {
-        questions.count { q -> !q.answerKeyVerified }
-    }
-    val emptyCount = remember(questions, session.selectedAnswers) {
-        questions.count { q -> q.answerKeyVerified && session.selectedAnswers[q.number].isNullOrBlank() }
+    val correctCount = groups[AnswerOutcome.CORRECT].orEmpty().size
+    val wrongCount = groups[AnswerOutcome.WRONG].orEmpty().size
+    val ungradedCount = groups[AnswerOutcome.UNGRADED].orEmpty().size
+    val emptyCount = groups[AnswerOutcome.BLANK].orEmpty().size
+    val unanswered = remember(questions, session.selectedAnswers) {
+        questions.filter { session.selectedAnswers[it.number].isNullOrBlank() }
     }
 
     // =========================================================================
@@ -1257,6 +1257,9 @@ private fun LiveSolvingBoardContent(
             emptyCount = emptyCount,
             ungradedCount = ungradedCount,
             showTwinSuggestion = wrongCount > 0,
+            groups = groups,
+            onRetryMissed = onRetryMissed,
+            onStats = onGoToStatsTab,
             onBackToBookPage = {
                 showFullReportCardScreen = false
             },
@@ -1313,6 +1316,12 @@ private fun LiveSolvingBoardContent(
             )
         }
 
+        if (!isImmersive && !session.isReviewMode) {
+            LinearProgressIndicator(
+                progress = { (questions.size - unanswered.size).toFloat() / questions.size.coerceAtLeast(1) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         // 2. ÜST KOYU LACİVERT (`#1E295B`) ÇİZİM VE ARAÇ BARI (Üst Beyaz Barın Hemen Altında!)
         Box(modifier = Modifier.zIndex(40f)) {
             BottomDarkNavyDrawingBar345(
@@ -1927,7 +1936,7 @@ private fun LiveSolvingBoardContent(
         }
     }
 
-    if (showFinishConfirmation) {
+    if (showFinishConfirmation && !session.isReviewMode) {
         Dialog(
             onDismissRequest = { showFinishConfirmation = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1951,7 +1960,7 @@ private fun LiveSolvingBoardContent(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Testi bitirdiğinde önce cevapların işaretlendiği kitap sayfasını göreceksin. Sağ üstteki Sonuçlar butonuyla karneni açabilirsin.",
+                        text = "Bitirdiğinde sonuç raporun açılacak. Cevaplarını artık değiştiremeyeceksin.",
                         color = Color(0xFF475569),
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center
@@ -1963,6 +1972,19 @@ private fun LiveSolvingBoardContent(
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
                     )
+                    if (ungradedCount > 0) Text("$ungradedCount soru doğrulanmadığı için nete katılmayacak.")
+                    if (unanswered.isNotEmpty()) {
+                        Text("Boş soruya dön", fontWeight = FontWeight.Bold)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            unanswered.forEach { question ->
+                                OutlinedButton(onClick = {
+                                    showFinishConfirmation = false
+                                    if (session.isOpticalFormDrawerOpen) onToggleOpticalForm()
+                                    onSelectQuestionIndex(questions.indexOf(question))
+                                }) { Text(question.number.toString()) }
+                            }
+                        }
+                    }
                     Button(
                         onClick = {
                             showFinishConfirmation = false
@@ -4515,12 +4537,16 @@ private fun FullScreenSuccessReportCardView(
     emptyCount: Int,
     ungradedCount: Int,
     showTwinSuggestion: Boolean,
+    groups: Map<AnswerOutcome, List<YksQuestion>>,
+    onRetryMissed: () -> Unit,
+    onStats: () -> Unit,
     onBackToBookPage: () -> Unit,
     onSolveTwinTestForWrongQuestions: () -> Unit,
     onStrengthenFromFrequency: (com.example.util.FrequencyPracticeTarget) -> Unit,
     onWatchQuestionSolution: (YksQuestion) -> Unit,
     onOpenTwinForQuestion: (YksQuestion) -> Unit
 ) {
+    var filter by remember(session.testItem.id) { mutableStateOf<AnswerOutcome?>(null) }
     val questions = session.testItem.questions
     var expandedQuestionNumber by remember { mutableStateOf<Int?>(null) }
     var showMistakeAnalysis by remember(session.testItem.id) { mutableStateOf(false) }
@@ -4697,6 +4723,11 @@ private fun FullScreenSuccessReportCardView(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    Text("Süre ${session.elapsedSeconds / 60} dk ${session.elapsedSeconds % 60} sn • Soru başına ${session.elapsedSeconds / questions.size.coerceAtLeast(1)} sn")
+                    if (wrongCount + emptyCount > 0) Button(onClick = onRetryMissed) {
+                        Text("Yanlış ve boşları tekrar çöz (${wrongCount + emptyCount})")
+                    }
+                    TextButton(onClick = onStats) { Text("İstatistiklerime git →") }
                     if (gradedQuestionCount > 0) {
                         ThreeStatCirclesRow345(
                             correctCount = correctCount,
@@ -4910,6 +4941,15 @@ private fun FullScreenSuccessReportCardView(
                         fontSize = 17.sp
                     )
 
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("Tümü") })
+                        listOf(AnswerOutcome.WRONG to "Yanlış", AnswerOutcome.BLANK to "Boş",
+                            AnswerOutcome.CORRECT to "Doğru", AnswerOutcome.UNGRADED to "Puanlanmadı").forEach { (status, name) ->
+                            val count = groups[status].orEmpty().size
+                            if (count > 0) FilterChip(selected = filter == status,
+                                onClick = { filter = status }, label = { Text("$name ($count)") })
+                        }
+                    }
                     // Yeşil Hap Etiket (Örn: "AYT Fizik", "AYT Matematik")
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -4970,7 +5010,7 @@ private fun FullScreenSuccessReportCardView(
             }
 
             // 4. SORU BAZLI TABLO SATIRLARI (1. Soru, 2. Soru... + 5 Yıldızlı Mavi Zorluk + Açılır Ok `⌄`)
-            items(questions, key = { it.number }) { q ->
+            items(filter?.let { groups[it].orEmpty() } ?: questions, key = { it.number }) { q ->
                 val studentOpt = session.selectedAnswers[q.number]?.ifBlank { "-" } ?: "-"
                 val isExpanded = expandedQuestionNumber == q.number
                 val starsFilled = when (q.difficulty) {

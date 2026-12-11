@@ -59,15 +59,7 @@ internal object TestAnswerAnalyticsEngine {
         topicHint: String
     ): TestAnswerAnalytics {
         val items = questions.map { question ->
-            val answer = selectedAnswers[question.number]?.trim()?.uppercase(Locale.ROOT)
-            val correct = question.correctOption.trim().uppercase(Locale.ROOT)
-            val status = when {
-                !question.answerKeyVerified || correct !in listOf("A", "B", "C", "D", "E") ->
-                    AnswerOutcome.UNGRADED
-                answer !in listOf("A", "B", "C", "D", "E") -> AnswerOutcome.BLANK
-                answer == correct -> AnswerOutcome.CORRECT
-                else -> AnswerOutcome.WRONG
-            }
+            val status = answerOutcome(question, selectedAnswers)
             val text = listOf(question.analyticsText, question.stemTop, question.stemBottom)
                 .plus(question.bulletsOrSteps).joinToString(" ")
             val lesson = question.subject.takeIf(String::isNotBlank)
@@ -177,3 +169,19 @@ internal object TestAnswerAnalyticsEngine {
             .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
             .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
 }
+
+internal fun answerOutcome(question: YksQuestion, selectedAnswers: Map<Int, String>): AnswerOutcome {
+    val answer = selectedAnswers[question.number]?.trim()?.uppercase(Locale.ROOT)
+    val correct = question.correctOption.trim().uppercase(Locale.ROOT)
+    return when {
+        !question.answerKeyVerified || correct !in listOf("A", "B", "C", "D", "E") ->
+            AnswerOutcome.UNGRADED
+        answer !in listOf("A", "B", "C", "D", "E") -> AnswerOutcome.BLANK
+        answer == correct -> AnswerOutcome.CORRECT
+        else -> AnswerOutcome.WRONG
+    }
+}
+
+internal fun retryItems(questions: List<YksQuestion>, answers: Map<Int, String>) =
+    questions.filter { answerOutcome(it, answers) in setOf(AnswerOutcome.WRONG, AnswerOutcome.BLANK) }
+        .mapIndexed { index, question -> question.copy(number = index + 1) }

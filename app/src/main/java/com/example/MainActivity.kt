@@ -289,6 +289,7 @@ private fun ActiveSolvingSessionHost(
             onGoToStatsTab = { mainViewModel.navigateFromReviewToStats() },
             onAskAiForQuestion = { q -> mainViewModel.openAiAssistant(q) },
             onSolveTwinTest = { mainViewModel.startTwinTestFromSession(curSession) },
+            onRetryMissed = mainViewModel::retryCurrentMistakes,
             onStrengthenFromFrequency = { target ->
                 mainViewModel.startStrengtheningTestFromSession(curSession, target)
             },
@@ -533,6 +534,7 @@ private fun IstatistiklerimTabHost(
     val userCustomQuestions by mainViewModel.userCustomQuestions.collectAsStateWithLifecycle()
 
     IstatistiklerimScreen(
+        initial = mainViewModel.statsTarget,
         testResults = userTestResults,
         customQuestionsCount = userCustomQuestions.size,
         onInspectResult = { record ->

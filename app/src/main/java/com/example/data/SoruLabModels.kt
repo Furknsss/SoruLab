@@ -939,7 +939,7 @@ object SoruLabCatalog {
         "belirli_integral_alan" to listOf("belirli integral", "integral ve alan", "boyalı bölgenin alanı", "riemann"),
         // TYT Matematik
         "temel_kavramlar" to listOf("temel kavram", "rakam", "tam sayı", "doğal sayı", "ardışık", "asal sayı", "faktöriyel"),
-        "sayi_basamaklari" to listOf("sayı basamak", "iki basamaklı", "üç basamaklı", "��özümleme"),
+        "sayi_basamaklari" to listOf("sayı basamak", "iki basamaklı", "üç basamaklı", "çözümleme", "cozumleme"),
         "bolme_bolunebilme" to listOf("bölme", "bölünebilme", "kalan"),
         "ebob_ekok" to listOf("ebob", "ekok", "ortak bölen", "ortak kat"),
         "rasyonel_sayilar" to listOf("rasyonel sayı", "kesir"),

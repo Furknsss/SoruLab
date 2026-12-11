@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -209,9 +210,12 @@ fun LiveSolvingBoardScreen(
         }
     }
 
-    // Update ViewModel question index when the user swipes horizontally between book pages
-    LaunchedEffect(bookPagerState.settledPage, session.viewMode) {
-        if (session.viewMode == BoardViewMode.FULL_PAGE) {
+    // Update ViewModel question index when the user swipes horizontally between book pages.
+    // Keyed only on settledPage: including viewMode made a mode toggle read the inactive
+    // pager's stale settledPage and yank the user back to the first question.
+    val latestViewMode by rememberUpdatedState(session.viewMode)
+    LaunchedEffect(bookPagerState.settledPage) {
+        if (latestViewMode == BoardViewMode.FULL_PAGE) {
             val page = packedBookPages.getOrNull(bookPagerState.settledPage)
                 ?: TwoColumnQuestionPage(emptyList(), emptyList())
             val firstQuestionIndex = questions.indexOfFirst { it.id == page.questions.firstOrNull()?.id }
@@ -225,8 +229,8 @@ fun LiveSolvingBoardScreen(
         }
     }
 
-    LaunchedEffect(singleQuestionPagerState.settledPage, session.viewMode) {
-        if (session.viewMode == BoardViewMode.SINGLE_QUESTION) {
+    LaunchedEffect(singleQuestionPagerState.settledPage) {
+        if (latestViewMode == BoardViewMode.SINGLE_QUESTION) {
             val settledQ = singleQuestionPagerState.settledPage.coerceIn(0, totalQuestions - 1)
             if (session.currentQuestionIndex != settledQ) {
                 onSelectQuestionIndex(settledQ)
@@ -258,6 +262,36 @@ fun LiveSolvingBoardScreen(
     var zoomScale by remember(currentBookPageIndex, session.viewMode) { mutableFloatStateOf(1f) }
     var panOffset by remember(currentBookPageIndex, session.viewMode) { mutableStateOf(Offset.Zero) }
 
+    var showExitSessionConfirm by remember(session.testItem.id) { mutableStateOf(false) }
+    val requestExitSession: () -> Unit = {
+        if (!session.isReviewMode && session.selectedAnswers.isNotEmpty()) {
+            showExitSessionConfirm = true
+        } else {
+            onExitSession()
+        }
+    }
+
+    if (showExitSessionConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showExitSessionConfirm = false },
+            title = { Text("Testten çıkılsın mı?") },
+            text = {
+                Text("Verdiğiniz cevaplar kaydedilmeyecek ve test baştan başlayacak. Emin misiniz?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitSessionConfirm = false
+                        onExitSession()
+                    }
+                ) { Text("Evet, çık") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitSessionConfirm = false }) { Text("Teste devam et") }
+            }
+        )
+    }
+
     BackHandler {
         when {
             activeTwinScreenQuestion != null -> {
@@ -270,7 +304,7 @@ fun LiveSolvingBoardScreen(
             openThreeDotQuestionNumber != null -> {
                 openThreeDotQuestionNumber = null
             }
-            else -> onExitSession()
+            else -> requestExitSession()
         }
     }
 
@@ -344,8 +378,10 @@ fun LiveSolvingBoardScreen(
                 activeSolutionText = ""
                 isGeneratingSolution = true
                 onGenerateSolutionForQuestion(q) { text ->
-                    activeSolutionText = text
-                    isGeneratingSolution = false
+                    if (activeSolutionModalQuestion?.id == q.id) {
+                        activeSolutionText = text
+                        isGeneratingSolution = false
+                    }
                 }
             },
             onOpenTwinForQuestion = { q ->
@@ -354,8 +390,10 @@ fun LiveSolvingBoardScreen(
                 activeTwinScreenData = null
                 isGeneratingTwin = true
                 onGenerateTwinQuestion(q) { generated ->
-                    activeTwinScreenData = generated
-                    isGeneratingTwin = false
+                    if (activeTwinScreenQuestion?.id == q.id) {
+                        activeTwinScreenData = generated
+                        isGeneratingTwin = false
+                    }
                 }
             }
         )
@@ -375,7 +413,7 @@ fun LiveSolvingBoardScreen(
         BookPageTopBar345(
             testTitle = session.testItem.fullTitle.ifBlank { "${session.topicName} - Test 1" },
             isReviewMode = session.isReviewMode,
-            onBack = onExitSession,
+            onBack = requestExitSession,
             onFinishTest = { showFinishConfirmation = true },
             onOpenReportCard = {
                 openThreeDotQuestionNumber = null
@@ -434,7 +472,7 @@ fun LiveSolvingBoardScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFFCBD5E1))
                     .shadow(2.dp, RoundedCornerShape(8.dp))
-                    .pointerInput(isZoomMagnifierEnabled, zoomScale) {
+                    .pointerInput(isZoomMagnifierEnabled) {
                         if (isZoomMagnifierEnabled || zoomScale > 1.02f) {
                             detectTransformGestures { _, pan, zoom, _ ->
                                 val newScale = (zoomScale * zoom).coerceIn(1f, 3.0f)
@@ -509,8 +547,10 @@ fun LiveSolvingBoardScreen(
                                     activeSolutionText = ""
                                     isGeneratingSolution = true
                                     onGenerateSolutionForQuestion(q) { text ->
-                                        activeSolutionText = text
-                                        isGeneratingSolution = false
+                                        if (activeSolutionModalQuestion?.id == q.id) {
+                                            activeSolutionText = text
+                                            isGeneratingSolution = false
+                                        }
                                     }
                                 },
                                 onOpenTwinScreen = { q ->
@@ -519,8 +559,10 @@ fun LiveSolvingBoardScreen(
                                     activeTwinScreenData = null
                                     isGeneratingTwin = true
                                     onGenerateTwinQuestion(q) { generated ->
-                                        activeTwinScreenData = generated
-                                        isGeneratingTwin = false
+                                        if (activeTwinScreenQuestion?.id == q.id) {
+                                            activeTwinScreenData = generated
+                                            isGeneratingTwin = false
+                                        }
                                     }
                                 },
                                 onAddToKumbara = { q ->
@@ -591,8 +633,10 @@ fun LiveSolvingBoardScreen(
                                     activeSolutionText = ""
                                     isGeneratingSolution = true
                                     onGenerateSolutionForQuestion(q) { text ->
-                                        activeSolutionText = text
-                                        isGeneratingSolution = false
+                                        if (activeSolutionModalQuestion?.id == q.id) {
+                                            activeSolutionText = text
+                                            isGeneratingSolution = false
+                                        }
                                     }
                                 },
                                 onOpenTwinScreen = { q ->
@@ -601,8 +645,10 @@ fun LiveSolvingBoardScreen(
                                     activeTwinScreenData = null
                                     isGeneratingTwin = true
                                     onGenerateTwinQuestion(q) { generated ->
-                                        activeTwinScreenData = generated
-                                        isGeneratingTwin = false
+                                        if (activeTwinScreenQuestion?.id == q.id) {
+                                            activeTwinScreenData = generated
+                                            isGeneratingTwin = false
+                                        }
                                     }
                                 },
                                 onAddToKumbara = { q ->
@@ -645,7 +691,8 @@ fun LiveSolvingBoardScreen(
                                             return@awaitEachGesture
                                         }
                                         val isStylus = down.type == PointerType.Stylus
-                                        if (!isStylus) {
+                                        val isMouse = down.type == PointerType.Mouse
+                                        if (!isStylus && !isMouse) {
                                             return@awaitEachGesture
                                         }
                                         down.consume()
@@ -1981,6 +2028,22 @@ private fun ThreeDotQuestionPopoverCard345(
                             .size(22.dp)
                             .border(2.2.dp, Color(0xFF94A3B8), CircleShape)
                     )
+                } else if (!question.answerKeyVerified) {
+                    // Cevap anahtarı doğrulanmadığında doğruluk bilinmiyor: amber `?`
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFD97706),
+                        modifier = Modifier.size(22.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "?",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
                 } else {
                     Surface(
                         shape = CircleShape,
@@ -2059,6 +2122,7 @@ private fun ThreeDotQuestionPopoverCard345(
             Text(
                 text = statusText,
                 color = when {
+                    !question.answerKeyVerified -> Color(0xFFB45309)
                     isCorrect -> Color(0xFF15803D)
                     isEmpty -> Color(0xFF64748B)
                     else -> Color(0xFFDC2626)
@@ -2624,6 +2688,9 @@ private fun BottomDarkNavyDrawingBar345(
 
                 // ORTA: Çizim Araçları (Kalem [Tıklayınca Renk Değiştirir], Büyüteç, El, Silgi, 3 Kalınlık Noktası, Renk, Çöp Kutusu)
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -3922,7 +3989,8 @@ private fun TwinQuestionInkCanvas(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val isStylus = down.type == PointerType.Stylus
-                            if (!isStylus) return@awaitEachGesture
+                            val isMouse = down.type == PointerType.Mouse
+                            if (!isStylus && !isMouse) return@awaitEachGesture
                             down.consume()
 
                             livePoints.clear()

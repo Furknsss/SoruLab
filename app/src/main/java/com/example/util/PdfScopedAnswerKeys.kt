@@ -89,6 +89,8 @@ internal class PdfScopedAnswerKeys {
             if (letters.length < 5 || letters.count(Char::isUpperCase) < letters.length * 0.75) return null
             val normalized = normalize(stripped)
             if (nonSectionWords.any { it in normalized }) return null
+            // "A B C D E" is an answer-table column header, not a section name.
+            if (stripped.split(Regex("\\s+")).all { it.length <= 1 }) return null
             return normalized.takeIf { it.length >= 5 }
         }
 

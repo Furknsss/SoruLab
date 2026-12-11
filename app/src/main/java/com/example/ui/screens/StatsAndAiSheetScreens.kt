@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,9 +11,11 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -32,21 +35,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ExamType
 import com.example.data.SoruLabCatalog
+import com.example.data.StatsInsights
+import com.example.data.StatsRange
+import com.example.data.StatsTrendPoint
+import com.example.data.StatsWeakTopic
 import com.example.data.TestResultRecord
 import com.example.data.YksQuestion
+import com.example.data.YksTopic
 import com.example.ui.theme.*
 import com.example.viewmodel.AiChatMessage
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -54,9 +68,16 @@ import java.util.*
 fun IstatistiklerimScreen(
     testResults: List<TestResultRecord>,
     customQuestionsCount: Int,
-    onInspectResult: (TestResultRecord) -> Unit
+    onInspectResult: (TestResultRecord) -> Unit,
+    onStartTwinTest: (YksTopic) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var selectedExam by remember { mutableStateOf(ExamType.TYT) }
+    var selectedRange by remember { mutableStateOf(StatsRange.ALL) }
+    var topicSort by remember { mutableStateOf(StatsTopicSort.QUESTION_COUNT) }
+    var recentSort by remember { mutableStateOf(StatsRecentSort.NEWEST) }
+    var selectedTrendIndex by remember { mutableStateOf<Int?>(null) }
+    val nowMillis = remember { System.currentTimeMillis() }
     var selectedSubjectId by remember { mutableStateOf<String?>(null) }
     var expandedTopicId by remember(selectedExam, selectedSubjectId) { mutableStateOf<String?>(null) }
     val solvedResults = remember(testResults) { testResults.filter { it.isSolvedAttempt } }
@@ -68,9 +89,12 @@ fun IstatistiklerimScreen(
         SoruLabCatalog.allSubjects.filter { it.examType == selectedExam }
     }
     val selectedSubject = subjects.firstOrNull { it.id == selectedSubjectId } ?: subjects.firstOrNull()
-    val subjectStats = remember(examResults, subjects) {
+    val rangeResults = remember(examResults, selectedRange, nowMillis) {
+        StatsInsights.inRange(examResults, selectedRange, nowMillis)
+    }
+    val subjectStats = remember(rangeResults, subjects) {
         subjects.map { subject ->
-            val attempts = examResults.filter { result ->
+            val attempts = rangeResults.filter { result ->
                 result.subjectId == subject.id ||
                     (result.subjectId.isBlank() && result.subjectName.equals(subject.name, ignoreCase = true))
             }
@@ -85,8 +109,8 @@ fun IstatistiklerimScreen(
         }
     }
     val selectedSubjectStat = subjectStats.firstOrNull { it.subject.id == selectedSubject?.id }
-    val topicStats = remember(examResults, selectedSubject?.id) {
-        val topicResults = examResults.filter { result ->
+    val topicStats = remember(rangeResults, selectedSubject?.id, topicSort) {
+        val topicResults = rangeResults.filter { result ->
             selectedSubject != null &&
                 (result.subjectId == selectedSubject.id ||
                     (result.subjectId.isBlank() && result.subjectName.equals(selectedSubject.name, ignoreCase = true))) &&
@@ -105,18 +129,69 @@ fun IstatistiklerimScreen(
                     ungradedCount = attempts.sumOf { it.ungradedCount }
                 )
             }
-            .sortedWith(compareByDescending<TopicRealStat> { it.questionCount }.thenBy { it.topicName })
+            .let { stats ->
+                when (topicSort) {
+                    StatsTopicSort.QUESTION_COUNT ->
+                        stats.sortedWith(compareByDescending<TopicRealStat> { it.questionCount }.thenBy { it.topicName })
+                    StatsTopicSort.LOWEST_ACCURACY ->
+                        stats.sortedWith(
+                            compareBy<TopicRealStat> { it.accuracyPercent ?: Int.MAX_VALUE }
+                                .thenByDescending { it.questionCount }
+                        )
+                    StatsTopicSort.NAME -> stats.sortedBy { it.topicName.lowercase() }
+                }
+            }
     }
-    val totalCorrect = examResults.sumOf { it.correctCount }
-    val totalWrong = examResults.sumOf { it.wrongCount }
-    val totalEmpty = examResults.sumOf { it.emptyCount }
-    val totalUngraded = examResults.sumOf { it.ungradedCount }
+    val totalCorrect = rangeResults.sumOf { it.correctCount }
+    val totalWrong = rangeResults.sumOf { it.wrongCount }
+    val totalEmpty = rangeResults.sumOf { it.emptyCount }
+    val totalUngraded = rangeResults.sumOf { it.ungradedCount }
     val totalQuestions = totalCorrect + totalWrong + totalEmpty + totalUngraded
     val totalGradedQuestions = totalCorrect + totalWrong + totalEmpty
     val totalNet = (totalCorrect - totalWrong * 0.25)
         .takeIf { totalGradedQuestions > 0 }
     val totalAccuracy = accuracyRatio(totalCorrect, totalWrong, totalEmpty)
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.forLanguageTag("tr-TR")) }
+    val trendPoints = remember(rangeResults) { StatsInsights.trend(rangeResults) }
+    val averageDurationSeconds = remember(rangeResults) { StatsInsights.averageDurationSeconds(rangeResults) }
+    val secondsPerQuestion = remember(rangeResults) { StatsInsights.secondsPerQuestion(rangeResults) }
+    val activityLast7 = remember(examResults, nowMillis) {
+        StatsInsights.activityInLastDays(examResults, days = 7, nowMillis = nowMillis)
+    }
+    val weakestTopics = remember(rangeResults, selectedSubject?.id) {
+        StatsInsights.weakestTopics(rangeResults, subjectId = selectedSubject?.id)
+    }
+    val displayedResults = remember(rangeResults, recentSort) {
+        when (recentSort) {
+            StatsRecentSort.NEWEST -> rangeResults
+            StatsRecentSort.NET_DESC -> rangeResults.sortedByDescending { it.netScore }
+            StatsRecentSort.ACCURACY_DESC -> rangeResults.sortedByDescending { it.accuracyPercent }
+        }
+    }
+    val reportText = remember(
+        selectedExam, selectedRange, rangeResults.size, totalQuestions, totalNet,
+        totalAccuracy, totalCorrect, totalWrong, totalEmpty, weakestTopics
+    ) {
+        buildString {
+            appendLine("SoruLab Performans Raporu")
+            appendLine("${selectedExam.name} • Aralık: ${selectedRange.label}")
+            appendLine("Test: ${rangeResults.size} • Soru: $totalQuestions")
+            appendLine("Net: ${totalNet?.let { String.format(Locale.forLanguageTag("tr-TR"), "%.2f", it) } ?: "—"}")
+            appendLine("Doğruluk: %${totalAccuracy}")
+            appendLine("Doğru: $totalCorrect • Yanlış: $totalWrong • Boş: $totalEmpty")
+            weakestTopics.firstOrNull()?.let { weak ->
+                appendLine("Geliştirilmesi gereken konu: ${weak.topicName} (%${weak.accuracyPercent ?: 0} doğruluk)")
+            }
+        }.trim()
+    }
+    val shareReport: () -> Unit = {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "SoruLab Performans Raporum")
+            putExtra(Intent.EXTRA_TEXT, reportText)
+        }
+        context.startActivity(Intent.createChooser(intent, "Raporu paylaş"))
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -147,7 +222,10 @@ fun IstatistiklerimScreen(
                         modifier = Modifier.size(25.dp)
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         text = "PERFORMANS MERKEZİ",
                         style = MaterialTheme.typography.labelSmall.copy(
@@ -167,6 +245,20 @@ fun IstatistiklerimScreen(
                         color = SoruLabSlateMuted
                     )
                 }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SoruLabSurface,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.testTag("stats_share_report_button")
+                ) {
+                    IconButton(onClick = shareReport) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Performans raporunu paylaş",
+                            tint = SoruLabCobaltBlue
+                        )
+                    }
+                }
             }
         }
 
@@ -176,14 +268,37 @@ fun IstatistiklerimScreen(
                 onSelect = { exam ->
                     selectedExam = exam
                     selectedSubjectId = null
+                    selectedTrendIndex = null
                 }
             )
         }
 
         item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StatsRange.entries.forEach { range ->
+                    FilterChip(
+                        selected = selectedRange == range,
+                        onClick = {
+                            selectedRange = range
+                            selectedTrendIndex = null
+                            expandedTopicId = null
+                        },
+                        label = { Text(range.label) },
+                        modifier = Modifier.testTag("stats_range_${range.name}")
+                    )
+                }
+            }
+        }
+
+        item {
             StatsOverviewCard(
                 exam = selectedExam,
-                testCount = examResults.size,
+                testCount = rangeResults.size,
                 questionCount = totalQuestions,
                 accuracy = totalAccuracy.takeIf { totalGradedQuestions > 0 },
                 correct = totalCorrect,
@@ -191,7 +306,51 @@ fun IstatistiklerimScreen(
                 empty = totalEmpty,
                 ungraded = totalUngraded,
                 net = totalNet,
-                questionPoolCount = customQuestionsCount
+                questionPoolCount = customQuestionsCount,
+                averageDurationSeconds = averageDurationSeconds,
+                secondsPerQuestion = secondsPerQuestion,
+                activityTests = activityLast7.first,
+                activityQuestions = activityLast7.second
+            )
+        }
+
+        if (totalUngraded > 0) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFFFBEB),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stats_ungraded_warning")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = Color(0xFFB45309),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "$totalUngraded sorunun cevap anahtarı doğrulanmadı; bu sorular net ve doğruluk hesabına dahil edilmez.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF92400E)
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            StatsTrendCard(
+                points = trendPoints,
+                selectedIndex = selectedTrendIndex,
+                onSelectPoint = { selectedTrendIndex = it },
+                dateFormat = dateFormat
             )
         }
 
@@ -296,6 +455,19 @@ fun IstatistiklerimScreen(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = SoruLabInkBlack
                 )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatsTopicSort.entries.forEach { sort ->
+                        FilterChip(
+                            selected = topicSort == sort,
+                            onClick = { topicSort = sort },
+                            label = { Text(sort.label) },
+                            modifier = Modifier.testTag("stats_topic_sort_${sort.name}")
+                        )
+                    }
+                }
                 if (topicStats.isEmpty()) {
                     EmptyStatsMessage("Bu derste henüz tamamlanmış test bulunmuyor.")
                 } else {
@@ -312,20 +484,51 @@ fun IstatistiklerimScreen(
             }
         }
 
-        item {
-            Text(
-                text = "Son Testler",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = SoruLabInkBlack
-            )
+        if (weakestTopics.isNotEmpty()) {
+            item {
+                StatsWeakestTopicsCard(
+                    weakTopics = weakestTopics,
+                    subjectName = selectedSubject?.name.orEmpty(),
+                    onStartTwinTest = onStartTwinTest
+                )
+            }
         }
 
-        if (examResults.isEmpty()) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Son Testler",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = SoruLabInkBlack
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatsRecentSort.entries.forEach { sort ->
+                        FilterChip(
+                            selected = recentSort == sort,
+                            onClick = { recentSort = sort },
+                            label = { Text(sort.label) },
+                            modifier = Modifier.testTag("stats_recent_sort_${sort.name}")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (displayedResults.isEmpty()) {
             item {
-                EmptyStatsMessage("${selectedExam.name} için henüz tamamlanmış test yok.")
+                EmptyStatsMessage(
+                    if (examResults.isEmpty()) {
+                        "${selectedExam.name} için henüz tamamlanmış test yok."
+                    } else {
+                        "Seçili zaman aralığında tamamlanmış test bulunmuyor. Aralığı genişletmeyi deneyin."
+                    }
+                )
             }
         } else {
-            items(examResults, key = { "stats_result_card_${it.id}" }) { res ->
+            items(displayedResults, key = { "stats_result_card_${it.id}" }) { res ->
                 val dateStr = res.createdAt?.toDate()?.let { dateFormat.format(it) } ?: "Tarih bilgisi yok"
                 Card(
                     modifier = Modifier
@@ -387,6 +590,18 @@ fun IstatistiklerimScreen(
     }
 }
 
+private enum class StatsTopicSort(val label: String) {
+    QUESTION_COUNT("Soru Sayısı"),
+    LOWEST_ACCURACY("Düşük Doğruluk"),
+    NAME("İsim")
+}
+
+private enum class StatsRecentSort(val label: String) {
+    NEWEST("Tarih"),
+    NET_DESC("Net"),
+    ACCURACY_DESC("Doğruluk")
+}
+
 private data class SubjectRealStat(
     val subject: com.example.data.YksSubject,
     val solvedTestsCount: Int,
@@ -444,9 +659,23 @@ private fun StatsOverviewCard(
     empty: Int,
     ungraded: Int,
     net: Double?,
-    questionPoolCount: Int
+    questionPoolCount: Int,
+    averageDurationSeconds: Double? = null,
+    secondsPerQuestion: Double? = null,
+    activityTests: Int = 0,
+    activityQuestions: Int = 0
 ) {
     val shape = RoundedCornerShape(24.dp)
+    val animatedNet by animateFloatAsState(
+        targetValue = (net ?: 0.0).toFloat(),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "stats_overview_net"
+    )
+    val animatedAccuracy by animateFloatAsState(
+        targetValue = (accuracy ?: 0) / 100f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "stats_overview_accuracy"
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -503,7 +732,7 @@ private fun StatsOverviewCard(
                         )
                     }
                     Text(
-                        text = net?.let { String.format(Locale.forLanguageTag("tr-TR"), "%.2f", it) } ?: "—",
+                        text = net?.let { String.format(Locale.forLanguageTag("tr-TR"), "%.2f", animatedNet) } ?: "—",
                         style = MaterialTheme.typography.headlineLarge.copy(
                             fontSize = 36.sp,
                             lineHeight = 42.sp,
@@ -532,7 +761,7 @@ private fun StatsOverviewCard(
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
-                        progress = { (accuracy ?: 0) / 100f },
+                        progress = { animatedAccuracy },
                         modifier = Modifier.fillMaxSize(),
                         color = Color.White,
                         trackColor = Color.White.copy(alpha = 0.22f),
@@ -553,6 +782,13 @@ private fun StatsOverviewCard(
                 }
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+            StatsDistributionBar(
+                correct = correct,
+                wrong = wrong,
+                empty = empty,
+                ungraded = ungraded,
+                dark = true
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -562,10 +798,34 @@ private fun StatsOverviewCard(
                 SummaryValue("Boş", "$empty", Color.White, modifier = Modifier.weight(1f), inverse = true)
                 SummaryValue("Bekleyen", "$ungraded", Color(0xFFFDE68A), modifier = Modifier.weight(1f), inverse = true)
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Soru havuzunda $questionPoolCount soru",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.68f)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Icon(
+                    imageVector = Icons.Filled.Timer,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "Ort. ${formatStatsDuration(averageDurationSeconds)}" +
+                        secondsPerQuestion?.let { " • Soru başı ${formatStatsDuration(it)}" }.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.82f)
+                )
+            }
             Text(
-                text = "Soru havuzunda $questionPoolCount soru",
+                text = "Son 7 gün: $activityTests test • $activityQuestions soru",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.68f)
+                color = Color(0xFFBFDBFE)
             )
         }
     }
@@ -628,6 +888,11 @@ private fun SubjectPerformanceCard(
     onClick: () -> Unit
 ) {
     val accent = Color(stat.subject.accentColorHex)
+    val animatedAccuracy by animateFloatAsState(
+        targetValue = (stat.accuracyPercent ?: 0) / 100f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "subject_accuracy_${stat.subject.id}"
+    )
     Card(
         modifier = Modifier
             .width(138.dp)
@@ -689,7 +954,7 @@ private fun SubjectPerformanceCard(
                         strokeWidth = 5.dp
                     )
                     CircularProgressIndicator(
-                        progress = { (stat.accuracyPercent ?: 0) / 100f },
+                        progress = { animatedAccuracy },
                         modifier = Modifier.size(50.dp),
                         color = if (stat.accuracyPercent != null) accent else SoruLabBorderLight,
                         strokeWidth = 5.dp
@@ -763,6 +1028,11 @@ private fun TopicAccordionCard(
     expanded: Boolean,
     onClick: () -> Unit
 ) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = (stat.accuracyPercent ?: 0) / 100f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "topic_accuracy_${stat.id}"
+    )
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = SoruLabSurface)
@@ -805,7 +1075,7 @@ private fun TopicAccordionCard(
             }
             Spacer(modifier = Modifier.height(8.dp))
             LinearProgressIndicator(
-                progress = { (stat.accuracyPercent ?: 0) / 100f },
+                progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
@@ -817,6 +1087,13 @@ private fun TopicAccordionCard(
                 Column {
                     Spacer(modifier = Modifier.height(12.dp))
                     HorizontalDivider(color = SoruLabBorderLight)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    StatsDistributionBar(
+                        correct = stat.correctCount,
+                        wrong = stat.wrongCount,
+                        empty = stat.emptyCount,
+                        ungraded = stat.ungradedCount
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         SummaryValue("Doğru", "${stat.correctCount}", SoruLabEmerald)
@@ -831,6 +1108,376 @@ private fun TopicAccordionCard(
                             },
                             SoruLabCobaltBlue
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatStatsDuration(seconds: Double?): String {
+    if (seconds == null || !seconds.isFinite() || seconds <= 0) return "—"
+    val total = (seconds + 0.5).toInt()
+    val minutes = total / 60
+    val secs = total % 60
+    return when {
+        minutes == 0 -> "$secs sn"
+        secs == 0 -> "$minutes dk"
+        else -> "$minutes dk $secs sn"
+    }
+}
+
+@Composable
+private fun StatsDistributionBar(
+    correct: Int,
+    wrong: Int,
+    empty: Int,
+    ungraded: Int,
+    dark: Boolean = false
+) {
+    val total = correct + wrong + empty + ungraded
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (dark) Color.White.copy(alpha = 0.18f) else SoruLabSurfaceVariant)
+    ) {
+        if (total > 0) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                val segments = listOf(
+                    correct to Color(0xFF10B981),
+                    wrong to Color(0xFFEF4444),
+                    empty to Color(0xFF94A3B8),
+                    ungraded to Color(0xFFF59E0B)
+                )
+                segments.forEach { (value, color) ->
+                    if (value > 0) {
+                        Box(
+                            modifier = Modifier
+                                .weight(value.toFloat())
+                                .fillMaxHeight()
+                                .background(color)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsTrendCard(
+    points: List<StatsTrendPoint>,
+    selectedIndex: Int?,
+    onSelectPoint: (Int) -> Unit,
+    dateFormat: java.text.SimpleDateFormat
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SoruLabSurface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, SoruLabBorderLight, RoundedCornerShape(20.dp))
+            .testTag("stats_trend_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Gelişim Trendi",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = SoruLabInkBlack
+                    )
+                    Text(
+                        text = "Net çizgisi ve doğruluk alanı",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SoruLabSlateMuted
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(14.dp, 4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(SoruLabCobaltBlue)
+                    )
+                    Text("Net", style = MaterialTheme.typography.labelSmall, color = SoruLabSlateMuted)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Box(
+                        Modifier
+                            .size(14.dp, 10.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xFFBAE6FD))
+                    )
+                    Text("Doğruluk", style = MaterialTheme.typography.labelSmall, color = SoruLabSlateMuted)
+                }
+            }
+
+            if (points.size < 2) {
+                EmptyStatsMessage("Trend grafiği için en az 2 tamamlanmış test gerekli. Bir test çözdüğünüzde grafik oluşacak.")
+            } else {
+                val effectiveSelected = (selectedIndex ?: points.lastIndex).coerceIn(0, points.lastIndex)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .testTag("stats_trend_canvas")
+                        .pointerInput(points.size) {
+                            detectTapGestures { offset ->
+                                val pad = 14.dp.toPx()
+                                val usable = (size.width - pad * 2).coerceAtLeast(1f)
+                                val ratio = ((offset.x - pad) / usable).coerceIn(0f, 1f)
+                                val index = (ratio * (points.size - 1)).roundToInt()
+                                onSelectPoint(index.coerceIn(0, points.lastIndex))
+                            }
+                        }
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val padX = 14.dp.toPx()
+                    val top = 14.dp.toPx()
+                    val bottomPad = 10.dp.toPx()
+                    val chartH = (h - top - bottomPad).coerceAtLeast(1f)
+                    fun xFor(index: Int): Float =
+                        if (points.size == 1) w / 2f else padX + (w - padX * 2) * index / (points.size - 1)
+
+                    var lo = minOf(0.0, points.minOf { it.net })
+                    var hi = maxOf(0.0, points.maxOf { it.net })
+                    if (hi - lo < 1.0) {
+                        hi += 1.0
+                        lo -= 1.0
+                    }
+                    val span = (hi - lo).toFloat()
+                    val loF = (lo - span * 0.12).toFloat()
+                    val hiF = (hi + span * 0.12).toFloat()
+                    fun yForNet(value: Double): Float =
+                        top + chartH * (1f - ((value - loF) / (hiF - loF)).toFloat().coerceIn(0f, 1f))
+                    fun yForAccuracy(value: Int?): Float =
+                        top + chartH * (1f - ((value ?: 0) / 100f).coerceIn(0f, 1f))
+
+                    for (i in 0..3) {
+                        val y = top + chartH * i / 3f
+                        drawLine(
+                            color = SoruLabBorderLight.copy(alpha = 0.55f),
+                            start = Offset(padX, y),
+                            end = Offset(w - padX, y),
+                            strokeWidth = 1f
+                        )
+                    }
+                    if (loF < 0f && hiF > 0f) {
+                        val zeroY = yForNet(0.0)
+                        drawLine(
+                            color = Color(0xFFEF4444).copy(alpha = 0.45f),
+                            start = Offset(padX, zeroY),
+                            end = Offset(w - padX, zeroY),
+                            strokeWidth = 1.5f
+                        )
+                    }
+
+                    val baseY = top + chartH
+                    val areaPath = Path().apply {
+                        moveTo(xFor(0), yForAccuracy(points[0].accuracyPercent))
+                        for (i in 1 until points.size) {
+                            lineTo(xFor(i), yForAccuracy(points[i].accuracyPercent))
+                        }
+                        lineTo(xFor(points.lastIndex), baseY)
+                        lineTo(xFor(0), baseY)
+                        close()
+                    }
+                    drawPath(areaPath, Color(0xFFBAE6FD).copy(alpha = 0.55f))
+
+                    val accPath = Path().apply {
+                        moveTo(xFor(0), yForAccuracy(points[0].accuracyPercent))
+                        for (i in 1 until points.size) {
+                            lineTo(xFor(i), yForAccuracy(points[i].accuracyPercent))
+                        }
+                    }
+                    drawPath(accPath, Color(0xFF0284C7), style = Stroke(width = 2f))
+
+                    val netPath = Path().apply {
+                        moveTo(xFor(0), yForNet(points[0].net))
+                        for (i in 1 until points.size) {
+                            lineTo(xFor(i), yForNet(points[i].net))
+                        }
+                    }
+                    drawPath(netPath, SoruLabCobaltBlue, style = Stroke(width = 3f))
+
+                    points.forEachIndexed { index, point ->
+                        val center = Offset(xFor(index), yForNet(point.net))
+                        val isSelected = index == effectiveSelected
+                        if (isSelected) {
+                            drawCircle(
+                                color = SoruLabCobaltBlue.copy(alpha = 0.22f),
+                                radius = 13.dp.toPx(),
+                                center = center
+                            )
+                        }
+                        drawCircle(
+                            color = Color.White,
+                            radius = if (isSelected) 7.dp.toPx() else 5.dp.toPx(),
+                            center = center
+                        )
+                        drawCircle(
+                            color = SoruLabCobaltBlue,
+                            radius = if (isSelected) 4.dp.toPx() else 3.dp.toPx(),
+                            center = center
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = dateFormat.format(Date(points.first().epochMillis)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SoruLabSlateMuted
+                    )
+                    Text(
+                        text = dateFormat.format(Date(points.last().epochMillis)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SoruLabSlateMuted
+                    )
+                }
+
+                val selected = points[effectiveSelected]
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SoruLabSkyTint,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "${dateFormat.format(Date(selected.epochMillis))} • ${selected.subjectName}" +
+                            "\nNet ${String.format(Locale.forLanguageTag("tr-TR"), "%.2f", selected.net)}" +
+                            " • %${selected.accuracyPercent ?: 0} doğruluk" +
+                            " • ${selected.correctCount}D ${selected.wrongCount}Y ${selected.emptyCount}B",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = SoruLabInkBlack,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsWeakestTopicsCard(
+    weakTopics: List<StatsWeakTopic>,
+    subjectName: String,
+    onStartTwinTest: (YksTopic) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SoruLabSurface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, SoruLabBorderLight, RoundedCornerShape(20.dp))
+            .testTag("stats_weakest_topics_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.TrendingDown,
+                    contentDescription = null,
+                    tint = Color(0xFFDC2626),
+                    modifier = Modifier.size(20.dp)
+                )
+                Column {
+                    Text(
+                        text = "Geliştirilmesi Gereken Konular",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = SoruLabInkBlack
+                    )
+                    if (subjectName.isNotBlank()) {
+                        Text(
+                            text = subjectName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SoruLabSlateMuted
+                        )
+                    }
+                }
+            }
+            weakTopics.forEach { weak ->
+                val accuracy = weak.accuracyPercent ?: 0
+                val accuracyColor = when {
+                    accuracy < 50 -> Color(0xFFDC2626)
+                    accuracy < 70 -> Color(0xFFD97706)
+                    else -> Color(0xFF059669)
+                }
+                val catalogTopic = SoruLabCatalog.resolveTopicFast(weak.topicId, weak.topicName)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, SoruLabBorderLight),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(accuracyColor.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "%$accuracy",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = accuracyColor
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = weak.topicName,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = SoruLabInkBlack,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "${weak.correctCount}D • ${weak.wrongCount}Y • ${weak.emptyCount}B • " +
+                                    "Net ${String.format(Locale.forLanguageTag("tr-TR"), "%.2f", weak.net)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoruLabSlateMuted
+                            )
+                        }
+                        Button(
+                            onClick = { catalogTopic?.let(onStartTwinTest) },
+                            enabled = catalogTopic != null,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SoruLabCobaltBlue,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("stats_start_twin_${weak.topicId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("İkiz Test", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        }
                     }
                 }
             }
@@ -856,12 +1503,15 @@ fun SoruLabAiAssistantDialog(
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    // Trigger entry animation smoothly on mount
+    // Trigger entry animation smoothly on mount. On hide, keep the content
+    // composed briefly so AnimatedVisibility's exit transition can finish
+    // before the early return below removes it.
     var animateIn by remember { mutableStateOf(false) }
     LaunchedEffect(visible) {
         if (visible) {
             animateIn = true
         } else {
+            delay(400L)
             animateIn = false
         }
     }

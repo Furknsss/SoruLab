@@ -260,15 +260,14 @@ class AiSolverViewModel : ViewModel() {
                 }
             }
 
-            val questionBmp = withContext(Dispatchers.IO) {
-                StudioImageAndPdfEngine.getCachedBitmap(
-                    context = context,
-                    path = question.imagePath,
-                    maxDimension = 1600
-                )
-            }
-
             try {
+                val questionBmp = withContext(Dispatchers.IO) {
+                    StudioImageAndPdfEngine.getCachedBitmap(
+                        context = context,
+                        path = question.imagePath,
+                        maxDimension = 1600
+                    )
+                }
                 val response = withTimeout(60_000L) {
                     if (questionBmp != null) {
                         generativeModel.generateContent(
@@ -297,7 +296,8 @@ class AiSolverViewModel : ViewModel() {
                     isUser = false,
                         text = SorulabAiQuality.fallbackNotice(question)
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException && e !is TimeoutCancellationException) throw e
                 _messages.value = _messages.value + AiChatMessage(
                     id = "ai_${System.currentTimeMillis()}",
                     isUser = false,
@@ -320,14 +320,6 @@ class AiSolverViewModel : ViewModel() {
         onResult: (String) -> Unit
     ) {
         viewModelScope.launch {
-            val questionBmp = withContext(Dispatchers.IO) {
-                StudioImageAndPdfEngine.getCachedBitmap(
-                    context = context,
-                    path = question.imagePath,
-                    maxDimension = 1600
-                )
-            }
-
             val prompt = buildString {
                 appendLine(SorulabAiQuality.SYSTEM_INSTRUCTION)
                 appendLine(SorulabAiQuality.questionContext(question))
@@ -340,6 +332,13 @@ class AiSolverViewModel : ViewModel() {
             val defaultStructuredText = buildStructuredSolutionForQuestion(question)
 
             try {
+                val questionBmp = withContext(Dispatchers.IO) {
+                    StudioImageAndPdfEngine.getCachedBitmap(
+                        context = context,
+                        path = question.imagePath,
+                        maxDimension = 1600
+                    )
+                }
                 val response = withTimeout(45_000L) {
                     if (questionBmp != null) {
                         generativeModel.generateContent(
@@ -391,32 +390,34 @@ class AiSolverViewModel : ViewModel() {
         onResult: (TwinQuestionModalData) -> Unit
     ) {
         viewModelScope.launch {
-            val questionBmp = withContext(Dispatchers.IO) {
-                StudioImageAndPdfEngine.loadGuaranteedQuestionBitmap(
-                    context = context,
-                    questionId = question.id,
-                    imagePath = question.imagePath,
-                    imageBase64 = question.imageBase64,
-                    pdfFilePath = question.pdfFilePath,
-                    pageIndex = question.pageIndex,
-                    normLeft = question.normLeft,
-                    normTop = question.normTop,
-                    normRight = question.normRight,
-                    normBottom = question.normBottom
-                )?.copy(Bitmap.Config.ARGB_8888, false)
-            }
-            if (questionBmp == null) {
-                onResult(
-                    TwinQuestionModalData(
-                        topicTitle = question.topicHeader,
-                        difficultyLabel = question.difficulty.label,
-                        errorMessage = "Orijinal sorunun kırpılmış görseli bulunamadı; ikiz soru üretilemedi."
-                    )
-                )
-                return@launch
-            }
-
+            var bitmapToRecycle: Bitmap? = null
             try {
+                val questionBmp = withContext(Dispatchers.IO) {
+                    StudioImageAndPdfEngine.loadGuaranteedQuestionBitmap(
+                        context = context,
+                        questionId = question.id,
+                        imagePath = question.imagePath,
+                        imageBase64 = question.imageBase64,
+                        pdfFilePath = question.pdfFilePath,
+                        pageIndex = question.pageIndex,
+                        normLeft = question.normLeft,
+                        normTop = question.normTop,
+                        normRight = question.normRight,
+                        normBottom = question.normBottom
+                    )?.copy(Bitmap.Config.ARGB_8888, false)
+                }
+                bitmapToRecycle = questionBmp
+                if (questionBmp == null) {
+                    onResult(
+                        TwinQuestionModalData(
+                            topicTitle = question.topicHeader,
+                            difficultyLabel = question.difficulty.label,
+                            errorMessage = "Orijinal sorunun kırpılmış görseli bulunamadı; ikiz soru üretilemedi."
+                        )
+                    )
+                    return@launch
+                }
+
                 val subjectName = SoruLabCatalog.subjectNameForTopic(question.topicHeader)
                     ?: "Konu başlığından belirlenemedi"
                 val prompt = buildString {
@@ -495,7 +496,7 @@ class AiSolverViewModel : ViewModel() {
                     )
                 )
             } finally {
-                questionBmp.recycle()
+                bitmapToRecycle?.recycle()
             }
         }
     }
@@ -588,8 +589,8 @@ class AiSolverViewModel : ViewModel() {
         val answerRows = grouped.map { row ->
             row.sortedBy { it.second.left }.joinToString(" ") { it.first }
         }
-        val anchorRegex = Regex("""^\s*([1-9]|[1-3][0-9])[\.\-\)]\s*""")
-        val numberRegex = Regex("""^\s*(?:[1-9]|[1-3][0-9])[\.\-\)]?$""")
+        val anchorRegex = Regex("""^\s*([1-9][0-9]?)[\.\-\)]\s*""")
+        val numberRegex = Regex("""^\s*(?:[1-9][0-9]?)[\.\-\)]?$""")
         val optionRegex = Regex("""^\s*([A-E])\s*[).:]\s*""", RegexOption.IGNORE_CASE)
         val anchors = lines.mapNotNull { line ->
             val match = anchorRegex.find(line.text) ?: return@mapNotNull null
@@ -782,6 +783,7 @@ class AiSolverViewModel : ViewModel() {
                     text = reply
                 )
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException && e !is TimeoutCancellationException) throw e
                 _messages.value = _messages.value + AiChatMessage(
                     id = "ai_${System.currentTimeMillis()}",
                     isUser = false,

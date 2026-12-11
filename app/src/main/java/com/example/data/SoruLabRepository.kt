@@ -25,6 +25,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
+const val SETTING_DEFAULT_FULL_PAGE = "setting_default_full_page"
+const val SETTING_SMART_SHAPE = "setting_smart_shape"
+const val SETTING_AUTO_RESULT_DRAWER = "setting_auto_result_drawer"
+
 /** Crash-safe cache IO. AtomicFile restores the previous complete JSON after a failed write. */
 internal object LocalQuestionCacheIO {
     fun writeJson(file: File, json: String) {
@@ -185,6 +189,25 @@ class SoruLabRepository(
                 .putString("recognized_email", email)
                 .putLong("recognized_at", System.currentTimeMillis())
                 .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadAppSetting(key: String, defaultValue: Boolean): Boolean {
+        val ctx = appContext ?: return defaultValue
+        return try {
+            ctx.getSharedPreferences("sorulab_settings_prefs", Context.MODE_PRIVATE)
+                .getBoolean(key, defaultValue)
+        } catch (_: Exception) {
+            defaultValue
+        }
+    }
+
+    fun saveAppSetting(key: String, value: Boolean) {
+        val ctx = appContext ?: return
+        try {
+            ctx.getSharedPreferences("sorulab_settings_prefs", Context.MODE_PRIVATE)
+                .edit().putBoolean(key, value).apply()
         } catch (_: Exception) {
         }
     }
@@ -1196,7 +1219,8 @@ class SoruLabRepository(
                                 colorHex = sObj.optLong("color", 0xFF1D4ED8L),
                                 strokeWidthPx = sObj.optDouble("width", 8.0).toFloat(),
                                 isSmartShape = sObj.optBoolean("smart", false),
-                                isEraser = sObj.optBoolean("eraser", false)
+                                isEraser = sObj.optBoolean("eraser", false),
+                                isHighlighter = sObj.optBoolean("highlighter", false)
                             )
                         )
                     }
@@ -1225,6 +1249,7 @@ class SoruLabRepository(
                         sObj.put("width", stroke.strokeWidthPx.toDouble())
                         sObj.put("smart", stroke.isSmartShape)
                         sObj.put("eraser", stroke.isEraser)
+                        sObj.put("highlighter", stroke.isHighlighter)
                         val ptsArr = JSONArray()
                         stroke.points.forEach { pt ->
                             ptsArr.put(pt.x.toDouble())

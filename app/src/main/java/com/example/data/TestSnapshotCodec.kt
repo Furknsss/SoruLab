@@ -33,6 +33,11 @@ object TestSnapshotCodec {
                     .put("stepByStepSolution", question.stepByStepSolution)
                     .put("bookId", question.bookId)
                     .put("sourceQuestionId", question.sourceQuestionId)
+                    .put("publisherId", question.publisherId)
+                    .put("sourceBookTitle", question.sourceBookTitle)
+                    .put("sourceTestId", question.sourceTestId)
+                    .put("sourcePageIndex", question.sourcePageIndex)
+                    .put("sourcePrintedQuestionNumber", question.sourcePrintedQuestionNumber)
                     .put("subject", question.subject)
                     .put("imageBase64", question.imageBase64.takeIf { includeImageFallback }.orEmpty())
                     .put("pdfFilePath", question.pdfFilePath.takeIf { includeImageFallback }.orEmpty())
@@ -98,6 +103,11 @@ object TestSnapshotCodec {
                 stepByStepSolution = item.optString("stepByStepSolution"),
                 bookId = item.optString("bookId"),
                 sourceQuestionId = item.optString("sourceQuestionId"),
+                publisherId = item.optString("publisherId"),
+                sourceBookTitle = item.optString("sourceBookTitle"),
+                sourceTestId = item.optString("sourceTestId"),
+                sourcePageIndex = item.optInt("sourcePageIndex", -1),
+                sourcePrintedQuestionNumber = item.optInt("sourcePrintedQuestionNumber", 0),
                 subject = item.optString("subject"),
                 imageBase64 = item.optString("imageBase64"),
                 pdfFilePath = item.optString("pdfFilePath"),

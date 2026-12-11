@@ -13,6 +13,9 @@ import com.example.data.MockExamItem
 import com.example.data.QuestionSourceFilter
 import com.example.data.QuestionVisualType
 import com.example.data.RecognizedDeviceAccount
+import com.example.data.SETTING_AUTO_RESULT_DRAWER
+import com.example.data.SETTING_DEFAULT_FULL_PAGE
+import com.example.data.SETTING_SMART_SHAPE
 import com.example.data.SoruLabCatalog
 import com.example.data.SoruLabPublisherPresets
 import com.example.data.SoruLabRepository
@@ -272,11 +275,12 @@ class SoruLabViewModel(
             customPublishersListenerJob?.cancel()
             val recognized = repository.loadRecognizedDeviceAccount()
             _recognizedDeviceAccount.value = recognized
+            // Sign-out must not leave the previous account's questions, results or
+            // publishers in memory: reload the device-scoped local session instead.
+            resetUserScopedData()
+            _customPublishers.value = emptyList()
             if (recognized != null) {
                 hydrateLocalSessionData(recognized.uid)
-            } else {
-                _customPublishers.value = emptyList()
-                resetUserScopedData()
             }
         }
     }
@@ -1436,6 +1440,24 @@ class SoruLabViewModel(
         )
     }
 
+    /** İstatistikler ekranındaki zayıf konulardan tek dokunuşla ikiz test başlatır. */
+    fun launchIkizTest(topic: YksTopic) {
+        val twinTest = generateNewAiLevelTest(topic, TopicTestLevel.IKIZ)
+        if (twinTest == null) {
+            showBanner(
+                "'${topic.name}' için ikiz test oluşturulamadı: 12 uygun yanlış/boş soru bulunamadı."
+            )
+            return
+        }
+        _showPdfCropperStudio.value = false
+        startSolvingSession(
+            topic = topic,
+            testItem = twinTest,
+            initialViewMode = BoardViewMode.FULL_PAGE,
+            isReviewMode = false
+        )
+    }
+
     fun startTwinTestFromSession(session: ActiveSolvingSession) {
         val subject = SoruLabCatalog.allSubjects.firstOrNull {
             it.id.equals(session.subjectId, ignoreCase = true)
@@ -1522,6 +1544,15 @@ class SoruLabViewModel(
             (resolvedTestItem.questions.size - 1).coerceAtLeast(0)
         )
 
+        val effectiveViewMode = if (
+            !isReviewMode &&
+            !repository.loadAppSetting(SETTING_DEFAULT_FULL_PAGE, true)
+        ) {
+            BoardViewMode.SINGLE_QUESTION
+        } else {
+            initialViewMode
+        }
+
         _activeSession.value = ActiveSolvingSession(
             testItem = resolvedTestItem,
             examType = examType,
@@ -1529,7 +1560,7 @@ class SoruLabViewModel(
             subjectName = subjectName,
             topicId = topic.id,
             topicName = topic.name,
-            viewMode = initialViewMode,
+            viewMode = effectiveViewMode,
             isReviewMode = isReviewMode,
             isOpticalFormDrawerOpen = openOpticalFormFirst,
             isStatsDrawerOpen = isReviewMode,
@@ -1917,7 +1948,7 @@ class SoruLabViewModel(
         _activeSession.value = cur.copy(
             isReviewMode = true,
             isOpticalFormDrawerOpen = false,
-            isStatsDrawerOpen = false,
+            isStatsDrawerOpen = repository.loadAppSetting(SETTING_AUTO_RESULT_DRAWER, true),
             elapsedSeconds = finalDuration
         )
 
@@ -1948,7 +1979,9 @@ class SoruLabViewModel(
 
         val updatedSolved = listOf(record) + _userTestResults.value
         _userTestResults.value = updatedSolved
-        repository.saveCachedSolvedTestResults(uid, updatedSolved)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveCachedSolvedTestResults(uid, updatedSolved)
+        }
         refreshTopicProgressSummaries()
 
         val firebaseUid = _currentUser.value?.uid
@@ -1975,6 +2008,11 @@ class SoruLabViewModel(
     }
 
     fun selectDrawingTool(tool: DrawingTool) {
+        if (tool == DrawingTool.SMART_SHAPE &&
+            !repository.loadAppSetting(SETTING_SMART_SHAPE, true)
+        ) {
+            return
+        }
         _activeTool.value = tool
     }
 
@@ -1991,10 +2029,12 @@ class SoruLabViewModel(
 
     fun currentCanvasKey(): String {
         val cur = _activeSession.value ?: return "default"
+        val q = cur.testItem.questions.getOrNull(cur.currentQuestionIndex)
+        // Scope ink to the active question/page. A per-test key painted the same
+        // strokes over every book page in full-page mode.
         return if (cur.viewMode == BoardViewMode.FULL_PAGE) {
-            "full_page_${cur.testItem.id}"
+            "full_page_${cur.testItem.id}_${q?.id ?: cur.currentQuestionIndex}"
         } else {
-            val q = cur.testItem.questions.getOrNull(cur.currentQuestionIndex)
             "q_${q?.id ?: cur.currentQuestionIndex}"
         }
     }
@@ -2178,14 +2218,14 @@ class SoruLabViewModel(
             trustSuggestedTopic = true
         )
         val matchedSubject = classifiedTopic?.first ?: requestedSubject
-        val matchedTopic = classifiedTopic?.second ?: matchedSubject?.topics?.firstOrNull {
+        val matchedTopic = classifiedTopic?.second ?: matchedSubject.topics.firstOrNull {
             topicName.isNotBlank() && (
                 it.name.equals(topicName, ignoreCase = true) ||
                 topicName.contains(it.name, ignoreCase = true) ||
                 it.name.contains(topicName, ignoreCase = true)
             )
         }
-        if (matchedSubject == null || matchedTopic == null) {
+        if (matchedTopic == null) {
             showBanner("Soru konusu müfredatla eşleştirilemedi; soru kaydedilmedi.")
             return
         }
@@ -2246,11 +2286,7 @@ class SoruLabViewModel(
 
         val updatedList = listOf(record) + _userCustomQuestions.value
         _userCustomQuestions.value = updatedList
-        try {
-            repository.saveCachedCustomQuestions(uid, updatedList)
-        } catch (_: Exception) {
-            showBanner("Soru oturumda eklendi ancak cihazdaki yerel depoya yazılamadı.")
-        }
+        saveCustomQuestionsCacheAsync(uid, updatedList)
         syncPdfPoolToPracticeTests(updatedList)
 
         val firebaseUid = _currentUser.value?.uid

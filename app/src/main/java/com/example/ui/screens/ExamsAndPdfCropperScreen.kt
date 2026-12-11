@@ -575,6 +575,28 @@ fun SoruHavuzuAndPdfStudioView(
     var selectedPdfFileName by remember { mutableStateOf("") }
     var totalPdfPages by remember { mutableIntStateOf(0) }
     var pendingPdfImport by remember { mutableStateOf<PendingPdfQuestionImport?>(null) }
+    var showClearAllDataConfirm by remember { mutableStateOf(false) }
+
+    if (showClearAllDataConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showClearAllDataConfirm = false },
+            title = { Text("Tüm veriler silinsin mi?") },
+            text = {
+                Text("Tüm test sonuçlarınız, soru havuzunuz, yayın logolarınız ve bulut kopyalarınız kalıcı olarak silinecek. Bu işlem geri alınamaz.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearAllDataConfirm = false
+                        onClearAllData()
+                    }
+                ) { Text("Evet, tümünü sil") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDataConfirm = false }) { Text("Vazgeç") }
+            }
+        )
+    }
     var excludedPdfCropIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var showAddPublisherModal by remember { mutableStateOf(false) }
@@ -812,7 +834,7 @@ fun SoruHavuzuAndPdfStudioView(
 
                         if (customQuestions.isNotEmpty()) {
                             OutlinedButton(
-                                onClick = onClearAllData,
+                                onClick = { showClearAllDataConfirm = true },
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -827,7 +849,7 @@ fun SoruHavuzuAndPdfStudioView(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Temizle",
+                                    text = "Tümünü Sil",
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp
                                 )
@@ -1198,39 +1220,39 @@ fun SoruHavuzuAndPdfStudioView(
                                     }
                                 }
                             }
-                            AnimatedVisibility(
-                                visible = !batchCropState.warningMessage.isNullOrBlank(),
-                                enter = fadeIn() + expandVertically(),
-                                exit = fadeOut() + shrinkVertically()
+                        }
+                        AnimatedVisibility(
+                            visible = !batchCropState.warningMessage.isNullOrBlank(),
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFFFFFBEB),
+                                border = BorderStroke(1.5.dp, Color(0xFFF59E0B)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pdf_warning_alert_box")
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = Color(0xFFFFFBEB),
-                                    border = BorderStroke(1.5.dp, Color(0xFFF59E0B)),
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("pdf_warning_alert_box")
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Info,
-                                            contentDescription = null,
-                                            tint = Color(0xFFB45309),
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        Text(
-                                            text = batchCropState.warningMessage.orEmpty(),
-                                            color = Color(0xFF92400E),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = Color(0xFFB45309),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Text(
+                                        text = batchCropState.warningMessage.orEmpty(),
+                                        color = Color(0xFF92400E),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
                                 }
                             }
                         }
@@ -1279,7 +1301,7 @@ fun SoruHavuzuAndPdfStudioView(
                             }
                         }
 
-                        if (libraryBooks.size >= 2) {
+                        if (libraryBooks.size >= 2 || searchBookQuery.isNotBlank()) {
                             OutlinedTextField(
                                 value = searchBookQuery,
                                 onValueChange = { searchBookQuery = it },
@@ -1740,15 +1762,16 @@ fun SoruHavuzuAndPdfStudioView(
                                     .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
+                                val logoBitmap = newPubBitmap
                                 if (isProcessingLogo) {
                                     CircularProgressIndicator(
                                         color = Color(0xFF1E3A8A),
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(24.dp)
                                     )
-                                } else if (newPubBitmap != null) {
+                                } else if (logoBitmap != null) {
                                     Image(
-                                        bitmap = newPubBitmap!!.asImageBitmap(),
+                                        bitmap = logoBitmap.asImageBitmap(),
                                         contentDescription = "Yayınevi Logosu",
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier
@@ -1849,6 +1872,11 @@ fun SoruHavuzuAndPdfStudioView(
                                 context.applicationContext, item.croppedImagePath
                             )
                         }
+                        if (accepted.isEmpty()) {
+                            pendingImport.bookCoverPath.takeIf(String::isNotBlank)?.let { path ->
+                                runCatching { java.io.File(path).delete() }
+                            }
+                        }
                     }
                 }
             },
@@ -1862,6 +1890,11 @@ fun SoruHavuzuAndPdfStudioView(
                         StudioImageAndPdfEngine.deleteQuestionImage(
                             context.applicationContext, item.croppedImagePath
                         )
+                    }
+                    // The cover PNG is unique to this import and is not referenced
+                    // by any saved book yet, so cancelling must remove it too.
+                    pendingImport.bookCoverPath.takeIf(String::isNotBlank)?.let { path ->
+                        runCatching { java.io.File(path).delete() }
                     }
                 }
             }

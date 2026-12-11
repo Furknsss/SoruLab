@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -41,6 +42,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -76,6 +78,7 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -402,6 +405,35 @@ fun AnaSayfaScreen(
         allTestResults.sumOf { it.correctCount + it.wrongCount + it.emptyCount + it.ungradedCount }
     }
 
+    val nowMillis = remember { System.currentTimeMillis() }
+    val streakDays = remember(allTestResults, nowMillis) {
+        StatsInsights.currentStreakDays(allTestResults, nowMillis)
+    }
+    val overallAccuracyPercent = remember(allTestResults) {
+        val graded = allTestResults.sumOf { it.correctCount + it.wrongCount + it.emptyCount }
+        if (graded > 0) {
+            ((allTestResults.sumOf { it.correctCount }.toFloat() / graded.toFloat()) * 100f)
+                .roundToInt().coerceIn(0, 100)
+        } else {
+            null
+        }
+    }
+    val greeting = remember {
+        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Günaydın"
+            in 12..17 -> "İyi günler"
+            in 18..22 -> "İyi akşamlar"
+            else -> "İyi geceler"
+        }
+    }
+    val heroSubtitle = when {
+        totalSolvedTests == 0 -> "İlk testini çözerek serini başlat"
+        streakDays >= 7 -> "$streakDays gündür durmuyorsun — müthiş bir istikrar!"
+        streakDays > 1 -> "$streakDays günlük serin var, ritmi bozma!"
+        streakDays == 1 -> "Serin başladı, bugün de devam ettir!"
+        else -> "Bugün küçük bir testle serini başlat"
+    }
+
     val initials = remember(userName) {
         val parts = userName.trim().split(" ").filter { it.isNotBlank() }
         when {
@@ -418,7 +450,11 @@ fun AnaSayfaScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFD))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFFFFFFFF), Color(0xFFF1F5FB), Color(0xFFF8FAFD))
+                )
+            )
             .testTag("ana_sayfa_list"),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -438,7 +474,11 @@ fun AnaSayfaScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(13.dp))
-                            .background(Color(0xFF2563EB))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF1D4ED8), Color(0xFF38BDF8))
+                                )
+                            )
                             .shadow(
                                 elevation = 4.dp,
                                 shape = RoundedCornerShape(13.dp),
@@ -620,6 +660,7 @@ fun AnaSayfaScreen(
                             )
 
                             Surface(
+                                onClick = { onNavigateTab(MainNavTab.SORU_PRATIGI) },
                                 shape = RoundedCornerShape(50),
                                 color = Color.White.copy(alpha = 0.12f),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
@@ -636,7 +677,7 @@ fun AnaSayfaScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "4 Gün Seri",
+                                        text = if (streakDays > 0) "$streakDays Gün Seri" else "Seriyi Başlat",
                                         color = Color(0xFFFDE68A),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.5.sp
@@ -645,19 +686,31 @@ fun AnaSayfaScreen(
                             }
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Hoş geldin, $firstName",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 24.sp
-                                ),
-                                color = Color.White
-                            )
-                            Text(
-                                text = "👋",
-                                fontSize = 24.sp
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "$greeting, $firstName 👋",
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 24.sp
+                                    ),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = heroSubtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFCBD5E1)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            HomeAccuracyRing(accuracyPercent = overallAccuracyPercent)
                         }
 
                         // Translucent Real Live Metrics Strip
@@ -675,14 +728,7 @@ fun AnaSayfaScreen(
                                 modifier = Modifier.weight(1f),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    text = "$totalSolvedTests",
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 22.sp
-                                    ),
-                                    color = Color.White
-                                )
+                                AnimatedHomeCounter(value = totalSolvedTests)
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "Çözülen Test",
@@ -703,14 +749,7 @@ fun AnaSayfaScreen(
                                 modifier = Modifier.weight(1f),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    text = "$totalSolvedQuestions",
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 22.sp
-                                    ),
-                                    color = Color.White
-                                )
+                                AnimatedHomeCounter(value = totalSolvedQuestions)
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "Çözülen Soru",
@@ -731,14 +770,7 @@ fun AnaSayfaScreen(
                                 modifier = Modifier.weight(1f),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    text = "$customQuestionsCount",
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 22.sp
-                                    ),
-                                    color = Color.White
-                                )
+                                AnimatedHomeCounter(value = customQuestionsCount)
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "Havuz Sorusu",
@@ -869,8 +901,18 @@ fun AnaSayfaScreen(
 
                 if (recentResult != null) {
                     val recentDateStr = remember(recentResult) {
-                        val millis = recentResult.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-                        dateFormat.format(Date(millis))
+                        val millis = recentResult.createdAt?.toDate()?.time
+                        if (millis != null) dateFormat.format(Date(millis)) else "Tarih yok"
+                    }
+                    val recentDurationStr = remember(recentResult) {
+                        val totalSecs = recentResult.durationSeconds
+                        if (totalSecs > 0) {
+                            val m = totalSecs / 60
+                            val s = totalSecs % 60
+                            if (m > 0) "$m dk $s sn sürmüş" else "$s sn sürmüş"
+                        } else {
+                            ""
+                        }
                     }
 
                     Card(
@@ -979,6 +1021,14 @@ fun AnaSayfaScreen(
                                                 color = Color(0xFF64748B),
                                                 fontSize = 11.5.sp
                                             )
+                                            if (recentDurationStr.isNotBlank()) {
+                                                Text(
+                                                    text = "•  $recentDurationStr",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF64748B),
+                                                    fontSize = 11.5.sp
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1118,11 +1168,40 @@ fun AnaSayfaScreen(
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = String.format(Locale.US, "%.2f", recentResult.netScore),
+                                            text = String.format(Locale.forLanguageTag("tr-TR"), "%.2f", recentResult.netScore),
                                             color = netColor,
                                             fontSize = 18.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         )
+                                    }
+                                }
+                            }
+
+                            // Doğru/Yanlış/Boş dağılım çubuğu
+                            val gradedTotal = recentResult.correctCount +
+                                recentResult.wrongCount + recentResult.emptyCount
+                            if (gradedTotal > 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0xFFE2E8F0))
+                                ) {
+                                    val segments = listOf(
+                                        recentResult.correctCount to Color(0xFF10B981),
+                                        recentResult.wrongCount to Color(0xFFEF4444),
+                                        recentResult.emptyCount to Color(0xFF94A3B8)
+                                    )
+                                    segments.forEach { (value, color) ->
+                                        if (value > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(value.toFloat())
+                                                    .fillMaxHeight()
+                                                    .background(color)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1335,6 +1414,58 @@ fun AnaSayfaScreen(
 }
 
 @Composable
+private fun AnimatedHomeCounter(value: Int) {
+    val animated by animateFloatAsState(
+        targetValue = value.toFloat(),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "home_counter"
+    )
+    Text(
+        text = animated.roundToInt().toString(),
+        style = MaterialTheme.typography.titleLarge.copy(
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 22.sp
+        ),
+        color = Color.White
+    )
+}
+
+@Composable
+private fun HomeAccuracyRing(accuracyPercent: Int?) {
+    val animated by animateFloatAsState(
+        targetValue = (accuracyPercent ?: 0) / 100f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "home_accuracy_ring"
+    )
+    Box(
+        modifier = Modifier
+            .size(68.dp)
+            .testTag("home_accuracy_ring"),
+        contentAlignment = Alignment.Center
+    ) {
+        CircularProgressIndicator(
+            progress = { animated },
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF38BDF8),
+            trackColor = Color.White.copy(alpha = 0.18f),
+            strokeWidth = 6.dp
+        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = accuracyPercent?.let { "%$it" } ?: "—",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = Color.White
+            )
+            Text(
+                text = "doğruluk",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                color = Color.White.copy(alpha = 0.72f)
+            )
+        }
+    }
+}
+
+@Composable
 private fun StitchQuickBentoCard(
     title: String,
     subtitle: String,
@@ -1367,13 +1498,17 @@ private fun StitchQuickBentoCard(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(RoundedCornerShape(13.dp))
-                        .background(tintBg),
+                        .background(
+                            Brush.linearGradient(
+                                listOf(tintColor, tintColor.copy(alpha = 0.72f))
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
-                        tint = tintColor,
+                        tint = Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -1417,6 +1552,26 @@ private fun StitchQuickBentoCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Aç",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    ),
+                    color = tintColor
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = tintColor,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
 }
@@ -1440,9 +1595,35 @@ private fun ProfileCenterBottomSheet(
 ) {
     var selectedTabIndex by remember { mutableIntStateOf(initialTab) }
     var selectedTrack by remember { mutableStateOf("Sayısal (MF)") }
-    var defaultFullPageMode by remember { mutableStateOf(true) }
-    var autoOpenResultDrawer by remember { mutableStateOf(true) }
-    var smartShapeEnabled by remember { mutableStateOf(true) }
+    val settingsContext = LocalContext.current
+    val settingsPrefs = remember(settingsContext) {
+        settingsContext.getSharedPreferences("sorulab_settings_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var defaultFullPageMode by remember { mutableStateOf(settingsPrefs.getBoolean(SETTING_DEFAULT_FULL_PAGE, true)) }
+    var autoOpenResultDrawer by remember { mutableStateOf(settingsPrefs.getBoolean(SETTING_AUTO_RESULT_DRAWER, true)) }
+    var smartShapeEnabled by remember { mutableStateOf(settingsPrefs.getBoolean(SETTING_SMART_SHAPE, true)) }
+    var showResetAllDataConfirm by remember { mutableStateOf(false) }
+
+    if (showResetAllDataConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showResetAllDataConfirm = false },
+            title = { Text("Tüm veriler sıfırlansın mı?") },
+            text = {
+                Text("Tüm test sonuçlarınız, soru havuzunuz ve bulut kopyalarınız kalıcı olarak silinecek. Bu işlem geri alınamaz.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetAllDataConfirm = false
+                        onResetAllUserData()
+                    }
+                ) { Text("Evet, sıfırla") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetAllDataConfirm = false }) { Text("Vazgeç") }
+            }
+        )
+    }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1685,7 +1866,7 @@ private fun ProfileCenterBottomSheet(
                         Spacer(modifier = Modifier.height(4.dp))
 
                         OutlinedButton(
-                            onClick = onResetAllUserData,
+                            onClick = { showResetAllDataConfirm = true },
                             shape = RoundedCornerShape(14.dp),
                             border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFF475569)),
                             modifier = Modifier
@@ -1844,19 +2025,28 @@ private fun ProfileCenterBottomSheet(
                             title = "Tam Sayfa Yaprak Test Görünümü",
                             subtitle = "Testleri varsayılan olarak çift sütunlu tam sayfa tahta modunda başlat",
                             checked = defaultFullPageMode,
-                            onCheckedChange = { defaultFullPageMode = it }
+                            onCheckedChange = {
+                                defaultFullPageMode = it
+                                settingsPrefs.edit().putBoolean(SETTING_DEFAULT_FULL_PAGE, it).apply()
+                            }
                         )
                         SettingsToggleItem(
                             title = "Akıllı Geometrik Şekil Düzeltme",
                             subtitle = "Çözüm tahtasında çizilen doğru ve dikdörtgenleri otomatik hizala",
                             checked = smartShapeEnabled,
-                            onCheckedChange = { smartShapeEnabled = it }
+                            onCheckedChange = {
+                                smartShapeEnabled = it
+                                settingsPrefs.edit().putBoolean(SETTING_SMART_SHAPE, it).apply()
+                            }
                         )
                         SettingsToggleItem(
                             title = "Test Sonunda Otomatik Sonuç Çekmecesi",
                             subtitle = "Testi bitirince doğru/yanlış analiz çekmecesini otomatik aç",
                             checked = autoOpenResultDrawer,
-                            onCheckedChange = { autoOpenResultDrawer = it }
+                            onCheckedChange = {
+                                autoOpenResultDrawer = it
+                                settingsPrefs.edit().putBoolean(SETTING_AUTO_RESULT_DRAWER, it).apply()
+                            }
                         )
                     }
                 }
@@ -3170,7 +3360,7 @@ private fun RadialLevelWheelOverlay(
     onDismiss: () -> Unit
 ) {
     val levels = TopicTestLevel.entries
-    val wheelLabels = listOf("SIFIR", "İKİZ", "YAYGIN", "ÖDEV", "ÖSYM", "DERECE")
+    val wheelLabels = levels.map { it.wheelLabel }
     val startAngleDeg = -90f
     val totalSweepDeg = 180f
     val sliceSweepDeg = totalSweepDeg / levels.size.toFloat()
@@ -3393,7 +3583,7 @@ private fun SoruLabAiTestGeneratorDialog(
     onStartGeneratedTest: (YksTestItem) -> Unit,
     onGoToPdfStudio: () -> Unit
 ) {
-    var isSetupPhase by remember(topic.id, level) { mutableStateOf(false) }
+    var isSetupPhase by remember(topic.id, level) { mutableStateOf(true) }
     var selectedDifficulties by remember(topic.id, level) {
         mutableStateOf(level.recommendedDifficultyLevels())
     }

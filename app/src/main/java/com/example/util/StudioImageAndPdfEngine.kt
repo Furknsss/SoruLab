@@ -237,7 +237,7 @@ object StudioImageAndPdfEngine {
     }
 
     fun hasQuestionAndOptionStructure(text: String): Boolean {
-        val hasQuestionNumber = Regex("""(?im)^\s*(?:[1-9]|[1-3][0-9])[\.\-)]\s*\S""")
+        val hasQuestionNumber = Regex("""(?im)^\s*(?:[1-9][0-9]?)[\.\-)]\s*\S""")
             .containsMatchIn(text)
         val optionCount = Regex("""(?im)(?:^|[\s(])[A-E]\s*[).:]\s*\S""")
             .findAll(text)
@@ -246,7 +246,7 @@ object StudioImageAndPdfEngine {
     }
 
     fun hasQuestionNumberOrOptions(text: String): Boolean {
-        val hasQuestionNumber = Regex("""(?im)^\s*(?:[1-9]|[1-3][0-9])[\.\-)]\s*\S""")
+        val hasQuestionNumber = Regex("""(?im)^\s*(?:[1-9][0-9]?)[\.\-)]\s*\S""")
             .containsMatchIn(text)
         val hasOptions = Regex("""(?im)(?:^|[\s(])[A-E]\s*[).:]\s*\S""")
             .containsMatchIn(text)
@@ -815,7 +815,7 @@ object StudioImageAndPdfEngine {
                 android.os.ParcelFileDescriptor.MODE_READ_ONLY
             ).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
-                    renderer.pageCount.coerceAtLeast(1)
+                    renderer.pageCount
                 }
             }
         } catch (_: Exception) {
@@ -841,7 +841,9 @@ object StudioImageAndPdfEngine {
                     renderScale = 1.8f
                 )
                 if (bmp != null) {
-                    bitmaps.add(createInferenceBitmap(bmp, 1440))
+                    val inferenceBmp = createInferenceBitmap(bmp, 1440)
+                    if (inferenceBmp !== bmp) bmp.recycle()
+                    bitmaps.add(inferenceBmp)
                 }
             }
             bitmaps
@@ -1113,6 +1115,7 @@ object StudioImageAndPdfEngine {
             val workH = (rawBitmap.height * scale).roundToInt().coerceAtLeast(16)
             val workBmp = Bitmap.createScaledBitmap(rawBitmap, workW, workH, true)
                 .copy(Bitmap.Config.ARGB_8888, true)
+            if (rawBitmap !== workBmp) rawBitmap.recycle()
 
             val pixels = IntArray(workW * workH)
             workBmp.getPixels(pixels, 0, workW, 0, 0, workW, workH)
@@ -1289,6 +1292,7 @@ object StudioImageAndPdfEngine {
             if (trimmedBmp !== dekupeBmp) trimmedBmp.recycle()
             dekupeBmp.recycle()
             workBmp.recycle()
+            badgeBmp.recycle()
 
             outFile.absolutePath
         } catch (_: Exception) {
@@ -1558,18 +1562,24 @@ object StudioImageAndPdfEngine {
                 var decodedLen = 0
                 try {
                     val inflater = java.util.zip.Inflater()
-                    inflater.setInput(bytes, dataStart, streamLen)
-                    decodedLen = inflater.inflate(outBuf)
-                    inflater.end()
+                    try {
+                        inflater.setInput(bytes, dataStart, streamLen)
+                        decodedLen = inflater.inflate(outBuf)
+                    } finally {
+                        inflater.end()
+                    }
                 } catch (_: Exception) {
                     decodedLen = 0
                 }
                 if (decodedLen <= 0) {
                     try {
                         val rawInflater = java.util.zip.Inflater(true)
-                        rawInflater.setInput(bytes, dataStart, streamLen)
-                        decodedLen = rawInflater.inflate(outBuf)
-                        rawInflater.end()
+                        try {
+                            rawInflater.setInput(bytes, dataStart, streamLen)
+                            decodedLen = rawInflater.inflate(outBuf)
+                        } finally {
+                            rawInflater.end()
+                        }
                     } catch (_: Exception) {
                         decodedLen = 0
                     }
@@ -1770,7 +1780,7 @@ object StudioImageAndPdfEngine {
         val safeHeight = cropHeight.coerceIn(1, height - safeTop)
         val rawCrop = safeCreateCropBitmap(pageBitmap, safeLeft, safeTop, safeWidth, safeHeight) ?: return null
         val cleanedCrop = whitenOldQuestionNumberAndEnhance(rawCrop)
-        if (cleanedCrop !== rawCrop) rawCrop.recycle()
+        if (cleanedCrop !== rawCrop && rawCrop !== pageBitmap) rawCrop.recycle()
         if (!isNonBlankQuestionBitmap(cleanedCrop)) {
             cleanedCrop.recycle()
             return null
@@ -1788,7 +1798,7 @@ object StudioImageAndPdfEngine {
             )
             imageBase64 = encodeLightweightQuestionBitmap(cleanedCrop)
         } finally {
-            if (!cleanedCrop.isRecycled) cleanedCrop.recycle()
+            if (!cleanedCrop.isRecycled && cleanedCrop !== pageBitmap) cleanedCrop.recycle()
         }
 
         return LocalCroppedBoxResult(
@@ -2195,13 +2205,16 @@ object StudioImageAndPdfEngine {
                         ?: projectedBands.lastOrNull {
                             it.second < anchor.top && anchor.top - it.second <= (bodyH * 0.12f).roundToInt()
                         }?.first
+                    // Keep a non-empty [start, end] range even when the body is only
+                    // one pixel tall or the last question touches bodyBottom.
+                    val bandBottomExclusive = bodyBottom.coerceAtLeast(bodyTop + 2)
                     val startY = (previousOptionsBottom?.plus(8) ?: (precedingInkTop ?: anchor.top) - 16)
-                        .coerceIn(bodyTop, bodyBottom - 1)
+                        .coerceIn(bodyTop, bandBottomExclusive - 2)
                     val endY = (optionBottom?.plus(16)
                         ?: nextAnchorTop?.minus(16)
                         ?: projectedBands.lastOrNull { it.second >= anchor.bottom }?.second
-                        ?: (bodyBottom - 1))
-                        .coerceIn(startY + 1, bodyBottom - 1)
+                        ?: (bandBottomExclusive - 1))
+                        .coerceIn(startY + 1, bandBottomExclusive - 1)
                     startY to endY
                 }
             }

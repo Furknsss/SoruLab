@@ -90,9 +90,12 @@ fun ensureFirebaseInitialized(context: Context): Boolean {
                     if (defaultApp == null) {
                         FirebaseApp.initializeApp(appCtx, fallbackOptions)
                     } else {
-                        defaultApp
+                        // The auto-initialized default app carries a placeholder key:
+                        // discard it so the valid fallback options actually take effect.
+                        defaultApp.delete()
+                        FirebaseApp.initializeApp(appCtx, fallbackOptions)
                     }
-                }.getOrNull()
+                }.getOrNull() ?: defaultApp
             }
         }
 

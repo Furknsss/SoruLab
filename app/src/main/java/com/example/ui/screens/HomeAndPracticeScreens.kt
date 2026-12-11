@@ -90,110 +90,40 @@ fun FloatingCircularBottomNav(
     onSelectTab: (MainNavTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(72.dp),
-        color = Color.White,
-        shadowElevation = 8.dp
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val borderPaintColor = Color(0xFFE2E8F0)
-                    onDrawBehind {
-                        drawLine(
-                            color = borderPaintColor,
-                            start = Offset(0f, 0f),
-                            end = Offset(size.width, 0f),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                    }
-                }
-        ) {
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxSize()
-                    .align(Alignment.Center)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MainNavTab.entries.forEach { tab ->
-                    val isSelected = selectedTab == tab
-                    val tabTitle = when (tab) {
-                        MainNavTab.ANA_SAYFA -> "Ana Sayfa"
-                        MainNavTab.SORU_PRATIGI -> "Pratik"
-                        MainNavTab.DENEMELER -> "Denemeler"
-                        MainNavTab.ISTATISTIKLERIM -> "İstatistik"
-                    }
-                    val activeScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1f else 0.94f,
-                        animationSpec = spring(dampingRatio = 0.75f, stiffness = 400f),
-                        label = "nav_tab_scale"
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onSelectTab(tab) }
-                            .testTag("nav_tab_${tab.name.lowercase()}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .graphicsLayer {
-                                        scaleX = activeScale
-                                        scaleY = activeScale
-                                    }
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF2563EB))
-                                    .shadow(
-                                        elevation = 4.dp,
-                                        shape = CircleShape,
-                                        ambientColor = Color(0xFF2563EB).copy(alpha = 0.35f)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                BottomNavTabIcon(tab = tab, isSelected = true)
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tabTitle,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                ),
-                                color = Color(0xFF2563EB),
-                                maxLines = 1
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier.size(28.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                BottomNavTabIcon(tab = tab, isSelected = false)
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = tabTitle,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 11.sp
-                                ),
-                                color = Color(0xFF94A3B8),
-                                maxLines = 1
-                            )
+    val scheme = MaterialTheme.colorScheme
+    Surface(modifier = modifier.fillMaxWidth(), color = scheme.surface) {
+        Column {
+            HorizontalDivider(color = scheme.outlineVariant)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                NavigationBar(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                    containerColor = scheme.surface, tonalElevation = 0.dp) {
+                    MainNavTab.entries.forEach { tab ->
+                        val title = when (tab) {
+                            MainNavTab.ANA_SAYFA -> "Ana Sayfa"
+                            MainNavTab.SORU_PRATIGI -> "Pratik"
+                            MainNavTab.DENEMELER -> "Denemeler"
+                            MainNavTab.ISTATISTIKLERIM -> "İstatistik"
                         }
+                        val image = when (tab) {
+                            MainNavTab.ANA_SAYFA -> Icons.Outlined.Home
+                            MainNavTab.SORU_PRATIGI -> Icons.Outlined.Edit
+                            MainNavTab.DENEMELER -> Icons.Outlined.Assignment
+                            MainNavTab.ISTATISTIKLERIM -> Icons.Outlined.PieChart
+                        }
+                        NavigationBarItem(
+                            selected = selectedTab == tab,
+                            onClick = { onSelectTab(tab) },
+                            icon = { Icon(image, contentDescription = null) },
+                            label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = scheme.primaryContainer,
+                                selectedIconColor = scheme.onPrimaryContainer,
+                                selectedTextColor = scheme.primary,
+                                unselectedIconColor = scheme.onSurfaceVariant,
+                                unselectedTextColor = scheme.onSurfaceVariant
+                            )
+                        )
                     }
                 }
             }

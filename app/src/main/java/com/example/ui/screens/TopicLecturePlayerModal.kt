@@ -179,11 +179,20 @@ fun TopicLecturePlayerModal(
                 )
 
                 // "Bu Soru Tipi Öğretiliyor" Net Üst Rozeti (detectedQuestionType.label + chapterTitle + MM:SS)
-                TeachingQuestionTypeBadge(
-                    questionTypeLabel = recommendation.detectedQuestionType.label,
-                    chapterTitle = recommendation.primaryChapter.chapterTitle,
-                    formattedTimestamp = recommendation.formattedTimestamp
-                )
+                if (recommendation.hasDirectEmbedVideo) {
+                    TeachingQuestionTypeBadge(
+                        questionTypeLabel = recommendation.detectedQuestionType.label,
+                        chapterTitle = recommendation.primaryChapter.chapterTitle,
+                        formattedTimestamp = recommendation.formattedTimestamp
+                    )
+                } else {
+                    Text(
+                        text = "Bu alt kazanım için doğrulanmış video bölümü bulunamadı. Alt kazanımı seç veya düzelt.",
+                        color = SoruLabSlateMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.testTag("lecture_unverified_notice")
+                    )
+                }
 
                 // Kazanım Rozeti + Parlak "Direkt MM:SS'tan Başlıyor" Etiketi
                 FlowRow(

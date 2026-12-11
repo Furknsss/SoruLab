@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -681,13 +682,24 @@ class LiveSolvingBoardScreenTest {
         compose.onNodeWithText("İkiz Soru").assertIsDisplayed()
         compose.onNodeWithText("Konu Anlatımı").assertIsDisplayed()
 
-        // Test question has no curated video; this verifies the real callback
-        // and the safe fallback rather than launching arbitrary YouTube content.
+        // The 1.5.1 catalog now contains function lessons. Check the actual
+        // resolver result and the native modal, including its unavailable-video state.
+        val session = fixtureSession()
+        val recommendation = com.example.data.TopicLectureResolver.resolveForQuestion(
+            session.testItem.questions.first(), session.examType, session.subjectName, session.topicName
+        )
         compose.onNodeWithText("Konu Anlatımı").performClick()
-        compose.onNodeWithText("Bu alt kazanım için doğrulanmış video bölümü bulunamadı. Alt kazanımı seç veya düzelt.")
-            .assertExists()
+        compose.onNodeWithTag("topic_lecture_player_modal").assertExists()
+        if (recommendation.hasDirectEmbedVideo) {
+            compose.onNodeWithTag("lecture_question_type_badge").assertExists()
+            compose.onNodeWithTag("lecture_unverified_notice").assertDoesNotExist()
+        } else {
+            compose.onNodeWithTag("lecture_unverified_notice").assertExists()
+            compose.onNodeWithTag("lecture_question_type_badge").assertDoesNotExist()
+        }
         compose.onNodeWithText("Kazanımın başlangıcına dön").assertDoesNotExist()
-        compose.onNodeWithText("Kapat").performClick()
+        compose.onNodeWithContentDescription("Kapat").performClick()
+        compose.onNodeWithTag("topic_lecture_player_modal").assertDoesNotExist()
         compose.onNodeWithTag("book_question_1").assertExists()
         compose.onNodeWithTag("three_dot_popover_1").assertDoesNotExist()
     }

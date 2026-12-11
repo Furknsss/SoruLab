@@ -99,110 +99,40 @@ fun FloatingCircularBottomNav(
     onSelectTab: (MainNavTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(72.dp),
-        color = Color.White,
-        shadowElevation = 8.dp
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val borderPaintColor = Color(0xFFE2E8F0)
-                    onDrawBehind {
-                        drawLine(
-                            color = borderPaintColor,
-                            start = Offset(0f, 0f),
-                            end = Offset(size.width, 0f),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                    }
-                }
-        ) {
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxSize()
-                    .align(Alignment.Center)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MainNavTab.entries.forEach { tab ->
-                    val isSelected = selectedTab == tab
-                    val tabTitle = when (tab) {
-                        MainNavTab.ANA_SAYFA -> "Ana Sayfa"
-                        MainNavTab.SORU_PRATIGI -> "Pratik"
-                        MainNavTab.DENEMELER -> "Denemeler"
-                        MainNavTab.ISTATISTIKLERIM -> "İstatistik"
-                    }
-                    val activeScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1f else 0.94f,
-                        animationSpec = spring(dampingRatio = 0.75f, stiffness = 400f),
-                        label = "nav_tab_scale"
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onSelectTab(tab) }
-                            .testTag("nav_tab_${tab.name.lowercase()}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .graphicsLayer {
-                                        scaleX = activeScale
-                                        scaleY = activeScale
-                                    }
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF2563EB))
-                                    .shadow(
-                                        elevation = 4.dp,
-                                        shape = CircleShape,
-                                        ambientColor = Color(0xFF2563EB).copy(alpha = 0.35f)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                BottomNavTabIcon(tab = tab, isSelected = true)
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tabTitle,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                ),
-                                color = Color(0xFF2563EB),
-                                maxLines = 1
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier.size(28.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                BottomNavTabIcon(tab = tab, isSelected = false)
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = tabTitle,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 11.sp
-                                ),
-                                color = Color(0xFF94A3B8),
-                                maxLines = 1
-                            )
+    val scheme = MaterialTheme.colorScheme
+    Surface(modifier = modifier.fillMaxWidth(), color = scheme.surface) {
+        Column {
+            HorizontalDivider(color = scheme.outlineVariant)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                NavigationBar(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                    containerColor = scheme.surface, tonalElevation = 0.dp) {
+                    MainNavTab.entries.forEach { tab ->
+                        val title = when (tab) {
+                            MainNavTab.ANA_SAYFA -> "Ana Sayfa"
+                            MainNavTab.SORU_PRATIGI -> "Pratik"
+                            MainNavTab.DENEMELER -> "Denemeler"
+                            MainNavTab.ISTATISTIKLERIM -> "İstatistik"
                         }
+                        val image = when (tab) {
+                            MainNavTab.ANA_SAYFA -> Icons.Outlined.Home
+                            MainNavTab.SORU_PRATIGI -> Icons.Outlined.Edit
+                            MainNavTab.DENEMELER -> Icons.Outlined.Assignment
+                            MainNavTab.ISTATISTIKLERIM -> Icons.Outlined.PieChart
+                        }
+                        NavigationBarItem(
+                            selected = selectedTab == tab,
+                            onClick = { onSelectTab(tab) },
+                            icon = { Icon(image, contentDescription = null) },
+                            label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = scheme.primaryContainer,
+                                selectedIconColor = scheme.onPrimaryContainer,
+                                selectedTextColor = scheme.primary,
+                                unselectedIconColor = scheme.onSurfaceVariant,
+                                unselectedTextColor = scheme.onSurfaceVariant
+                            )
+                        )
                     }
                 }
             }
@@ -418,655 +348,180 @@ fun AnaSayfaScreen(
         userName.trim().split(" ").firstOrNull()?.takeIf { it.isNotBlank() } ?: "Öğrenci"
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFF6F8FC))
-            .testTag("ana_sayfa_list"),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // 1. Top Header Bar: Left Brand Identity + Right User Chip with Initials & Online Status
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(Color(0xFF2563EB))
-                            .shadow(
-                                elevation = 4.dp,
-                                shape = RoundedCornerShape(13.dp),
-                                ambientColor = Color(0xFF2563EB).copy(alpha = 0.35f)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.School,
-                            contentDescription = "SoruLab",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "SoruLab",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 20.sp
-                                ),
-                                color = Color(0xFF0F172A)
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = Color(0xFFEFF6FF),
-                                border = BorderStroke(1.dp, Color(0xFFBFDBFE))
-                            ) {
-                                Text(
-                                    text = "YKS ÇALIŞMA",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
-                                    ),
-                                    color = Color(0xFF2563EB),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "KİŞİSEL ÖĞRENME ALANIN",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                letterSpacing = 0.8.sp
-                            ),
-                            color = Color(0xFF64748B)
-                        )
-                    }
+    val nowMillis = remember { System.currentTimeMillis() }
+    val streakDays = remember(allTestResults, nowMillis) {
+        val dates = allTestResults.mapNotNull { it.createdAt?.toDate()?.time }.map {
+            Calendar.getInstance().apply { timeInMillis = it }.let { day -> day.get(Calendar.YEAR) to day.get(Calendar.DAY_OF_YEAR) }
+        }.toSet()
+        val day = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        if ((day.get(Calendar.YEAR) to day.get(Calendar.DAY_OF_YEAR)) !in dates) day.add(Calendar.DAY_OF_YEAR, -1)
+        var count = 0
+        while ((day.get(Calendar.YEAR) to day.get(Calendar.DAY_OF_YEAR)) in dates) {
+            count++
+            day.add(Calendar.DAY_OF_YEAR, -1)
+        }
+        count
+    }
+    val overallAccuracyPercent = remember(allTestResults) {
+        val graded = allTestResults.sumOf { it.correctCount + it.wrongCount + it.emptyCount }
+        if (graded > 0) (100f * totalCorrectCount / graded).roundToInt().coerceIn(0, 100) else null
+    }
+    val greeting = "Hoş geldin"
+    val heroSubtitle = if (totalSolvedTests == 0) "İlk testini çözerek başla" else "Çalışma alanın hazır"
+    val scheme = MaterialTheme.colorScheme
+    val numberFormat = remember { java.text.NumberFormat.getIntegerInstance(Locale.forLanguageTag("tr-TR")) }
+    val weekly = remember(allTestResults, nowMillis) {
+        val today = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        (6 downTo 0).map { offset ->
+            val day = (today.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -offset) }
+            val count = allTestResults.filter { record ->
+                val stamp = record.createdAt?.toDate()?.time
+                stamp != null && Calendar.getInstance().apply { timeInMillis = stamp }.let {
+                    it.get(Calendar.YEAR) == day.get(Calendar.YEAR) &&
+                        it.get(Calendar.DAY_OF_YEAR) == day.get(Calendar.DAY_OF_YEAR)
                 }
-
-                // Right Profile Chip Button (Matches Google Stitch Spec)
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable {
-                            initialProfileTab = 0
-                            showProfileSheet = true
-                        }
-                        .testTag("profile_header_button"),
-                    shape = RoundedCornerShape(50),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                    shadowElevation = 2.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = firstName,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                ),
-                                color = Color(0xFF0F172A),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Soru Havuzu",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = Color(0xFF64748B)
-                            )
-                        }
-
-                        Box(contentAlignment = Alignment.BottomEnd) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0F172A)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = initials,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp
-                                    ),
-                                    color = Color.White
-                                )
+            }.sumOf { it.correctCount + it.wrongCount + it.emptyCount + it.ungradedCount }
+            SimpleDateFormat("EEE", Locale.forLanguageTag("tr-TR")).format(day.time) to count
+        }
+    }
+    val panelShape = RoundedCornerShape(16.dp)
+    val activityPanel: @Composable () -> Unit = {
+        Surface(shape = panelShape, color = scheme.surface, border = BorderStroke(1.dp, scheme.outlineVariant)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Son 7 gün", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(numberFormat.format(weekly.sumOf { it.second }), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Text("Kaydedilen soru", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                val maximum = weekly.maxOf { it.second }.coerceAtLeast(1)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    weekly.forEachIndexed { index, day ->
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(day.second.toString(), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Spacer(Modifier.height(6.dp))
+                            Box(Modifier.height(104.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                                Box(Modifier.fillMaxWidth(0.68f).height((104f * day.second / maximum).coerceAtLeast(3f).dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (index == weekly.lastIndex) scheme.primary else scheme.primary.copy(alpha = 0.28f)))
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF10B981))
-                                    .border(1.5.dp, Color.White, CircleShape)
-                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(day.first, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
                         }
                     }
                 }
+                if (weekly.all { it.second == 0 }) Text("Henüz bu hafta kayıt yok.", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
-
-        // Premium white dashboard: existing callbacks and practice flow stay untouched.
-        item {
-            PremiumLightHomeHero(
-                firstName = firstName,
-                solvedTests = totalSolvedTests,
-                solvedQuestions = totalSolvedQuestions,
-                questionPool = customQuestionsCount,
-                onPractice = { onNavigateTab(MainNavTab.SORU_PRATIGI) },
-                onExams = { onNavigateTab(MainNavTab.DENEMELER) }
-            )
-        }
-
-        item {
-            PremiumSevenDayActivity(
-                results = allTestResults,
-                onOpenStatistics = { onNavigateTab(MainNavTab.ISTATISTIKLERIM) }
-            )
-        }
-
-        // 3. Premium "SON ÇÖZÜLEN TEST" Section with 4-Pack Metrics (DOĞRU, YANLIŞ, BOŞ, NET)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(4.dp)
-                                .height(18.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF2563EB))
-                        )
-                        Text(
-                            text = "SON ÇÖZÜLEN TEST",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp,
-                                letterSpacing = 0.5.sp
-                            ),
-                            color = Color(0xFF0F172A)
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xFFEFF6FF),
-                        border = BorderStroke(1.dp, Color(0xFFBFDBFE))
-                    ) {
-                        Text(
-                            text = if (totalSolvedTests > 0) "Toplam $totalSolvedTests Kayıt" else "Henüz Kayıt Yok",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            ),
-                            color = Color(0xFF2563EB),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-
-                if (recentResult != null) {
-                    val recentDateStr = remember(recentResult) {
-                        val millis = recentResult.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-                        dateFormat.format(Date(millis))
-                    }
-
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0xFFEFF6FF)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            tint = Color(0xFF2563EB),
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Surface(
-                                                color = Color(0xFFEFF6FF),
-                                                shape = RoundedCornerShape(6.dp),
-                                                border = BorderStroke(1.dp, Color(0xFFBFDBFE))
-                                            ) {
-                                                Text(
-                                                    text = "${recentResult.examType} • ${recentResult.subjectName}",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.5.sp
-                                                    ),
-                                                    color = Color(0xFF2563EB),
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            }
-
-                                            val isGoodScore = recentResult.accuracyPercent >= 50
-                                            Surface(
-                                                color = if (isGoodScore) Color(0xFFF0FDF4) else Color(0xFFFEF2F2),
-                                                shape = RoundedCornerShape(6.dp),
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (isGoodScore) Color(0xFFBBF7D0) else Color(0xFFFECACA)
-                                                )
-                                            ) {
-                                                Text(
-                                                    text = "%${recentResult.accuracyPercent} Başarı",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.5.sp
-                                                    ),
-                                                    color = if (isGoodScore) Color(0xFF16A34A) else Color(0xFFDC2626),
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = recentResult.testTitle,
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 15.sp
-                                            ),
-                                            color = Color(0xFF0F172A),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Schedule,
-                                                contentDescription = null,
-                                                tint = Color(0xFF64748B),
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = recentDateStr,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFF64748B),
-                                                fontSize = 11.5.sp
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                Button(
-                                    onClick = { onInspectRecentResult(recentResult) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF2563EB),
-                                        contentColor = Color.White
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                    modifier = Modifier.testTag("sonucu_incele_button")
-                                ) {
-                                    Text(
-                                        text = "Sonuç",
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        )
-                                    )
-                                }
-                            }
-
-                            // 4-Pack Metrics Row (DOĞRU, YANLIŞ, BOŞ, NET)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                // DOĞRU
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFFF0FDF4))
-                                        .border(1.dp, Color(0xFFDCFCE7), RoundedCornerShape(14.dp))
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "DOĞRU",
-                                            color = Color(0xFF16A34A),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = "${recentResult.correctCount}",
-                                            color = Color(0xFF16A34A),
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-
-                                // YANLIŞ
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFFFEF2F2))
-                                        .border(1.dp, Color(0xFFFEE2E2), RoundedCornerShape(14.dp))
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "YANLIŞ",
-                                            color = Color(0xFFDC2626),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = "${recentResult.wrongCount}",
-                                            color = Color(0xFFDC2626),
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-
-                                // BOŞ
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFFF8FAFC))
-                                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "BOŞ",
-                                            color = Color(0xFF64748B),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = "${recentResult.emptyCount}",
-                                            color = Color(0xFF64748B),
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-
-                                // NET
-                                val isNetPositive = recentResult.netScore >= 0
-                                val netColor = if (isNetPositive) Color(0xFF2563EB) else Color(0xFFDC2626)
-                                val netBg = if (isNetPositive) Color(0xFFEFF6FF) else Color(0xFFFEF2F2)
-                                val netBorder = if (isNetPositive) Color(0xFFDBEAFE) else Color(0xFFFEE2E2)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(netBg)
-                                        .border(1.dp, netBorder, RoundedCornerShape(14.dp))
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "NET",
-                                            color = netColor,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = String.format(Locale.US, "%.2f", recentResult.netScore),
-                                            color = netColor,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+    }
+    val recentPanel: @Composable () -> Unit = {
+        Surface(shape = panelShape, color = scheme.surface, border = BorderStroke(1.dp, scheme.outlineVariant)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Son çözülen test", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (recentResult == null) {
+                    Text("Henüz test kaydı yok", style = MaterialTheme.typography.titleLarge)
+                    Text("İlk testinin sonucu burada görünecek.", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = onStartDefaultTest, modifier = Modifier.testTag("siradaki_odev_button")) { Text("Teste başla") }
                 } else {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFFEFF6FF)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayCircleOutline,
-                                        contentDescription = null,
-                                        tint = Color(0xFF2563EB),
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Henüz Test Kaydı Yok",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = Color(0xFF0F172A)
-                                    )
-                                    Text(
-                                        text = "İlk testini çözerek analizini burada gör",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF64748B)
-                                    )
+                    Text(recentResult.testTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text("${recentResult.examType} • ${recentResult.subjectName}", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text(recentResult.createdAt?.toDate()?.let { dateFormat.format(it) } ?: "Tarih yok", style = MaterialTheme.typography.labelSmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Doğru" to recentResult.correctCount.toString(), "Yanlış" to recentResult.wrongCount.toString(),
+                            "Boş" to recentResult.emptyCount.toString(), "Net" to String.format(Locale.forLanguageTag("tr-TR"), "%.2f", recentResult.netScore)).forEach { metric ->
+                            Column(Modifier.weight(1f)) {
+                                Text(metric.second, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(metric.first, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Text("Başarı %${recentResult.accuracyPercent} • ${recentResult.durationSeconds / 60} dk ${recentResult.durationSeconds % 60} sn", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    TextButton(onClick = { onInspectRecentResult(recentResult) }, modifier = Modifier.testTag("sonucu_incele_button")) { Text("Sonucu incele") }
+                }
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(scheme.surfaceVariant.copy(alpha = 0.25f))) {
+        val wide = maxWidth >= 760.dp
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 1200.dp).fillMaxWidth().align(Alignment.TopCenter).testTag("ana_sayfa_list"),
+            contentPadding = PaddingValues(start = if (wide) 32.dp else 18.dp, end = if (wide) 32.dp else 18.dp, top = 20.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.School, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("SoruLab", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Surface(onClick = { initialProfileTab = 0; showProfileSheet = true }, shape = CircleShape,
+                        color = scheme.primaryContainer, modifier = Modifier.size(44.dp).testTag("profile_header_button")) {
+                        Box(contentAlignment = Alignment.Center) { Text(initials, color = scheme.onPrimaryContainer, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("YKS 2027  /  HEDEF İLK 5.000", style = MaterialTheme.typography.labelMedium, color = scheme.primary, fontWeight = FontWeight.SemiBold)
+                    Text("$greeting, $firstName", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                    Text(heroSubtitle, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { onNavigateTab(MainNavTab.SORU_PRATIGI) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("hero_soru_pratigi_button"), shape = RoundedCornerShape(10.dp)) { Text("Pratiğe başla") }
+                        OutlinedButton(onClick = { onNavigateTab(MainNavTab.DENEMELER) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("hero_denemeler_button"), shape = RoundedCornerShape(10.dp)) { Text("Denemeler") }
+                    }
+                }
+            }
+            item {
+                Surface(shape = panelShape, color = scheme.surface, border = BorderStroke(1.dp, scheme.outlineVariant)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            listOf("Test" to numberFormat.format(totalSolvedTests), "Soru" to numberFormat.format(totalSolvedQuestions), "Havuz" to numberFormat.format(customQuestionsCount)).forEach { metric ->
+                                Column(Modifier.weight(1f)) {
+                                    Text(metric.first, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                                    Text(metric.second, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                                 }
                             }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            Button(
-                                onClick = onStartDefaultTest,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF2563EB),
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                modifier = Modifier.testTag("siradaki_odev_button")
-                            ) {
-                                Text(
-                                    text = "Teste Başla",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
+                        }
+                        HorizontalDivider(color = scheme.outlineVariant)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Başarı: " + (overallAccuracyPercent?.let { "%$it" } ?: "—"), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Text("Seri: $streakDays gün", modifier = Modifier.weight(1f).clickable { onNavigateTab(MainNavTab.SORU_PRATIGI) }, style = MaterialTheme.typography.bodyMedium, color = scheme.primary)
                         }
                     }
                 }
             }
-        }
-
-        // 4. "HIZLI ERİŞİM" Grid (Bento Cards Matching Google Stitch Design)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(4.dp)
-                                .height(18.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF2563EB))
-                        )
-                        Text(
-                            text = "HIZLI ERİŞİM",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp,
-                                letterSpacing = 0.5.sp
-                            ),
-                            color = Color(0xFF0F172A)
-                        )
+            item {
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Box(Modifier.weight(1f)) { activityPanel() }
+                        Box(Modifier.weight(1f)) { recentPanel() }
                     }
-
-                    Text(
-                        text = "Tüm Modüller",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
-                        ),
-                        color = Color(0xFF64748B)
+                } else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { activityPanel(); recentPanel() }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Çalışma alanları", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    val modules = listOf(
+                        Triple("Soru Pratiği", "TYT ve AYT konu testleri", Icons.Outlined.PhoneAndroid),
+                        Triple("Denemeler", "Genel ve branş denemeleri", Icons.Outlined.Article),
+                        Triple("Soru Kumbaram", "Soru havuzu ve PDF", Icons.Outlined.CollectionsBookmark),
+                        Triple("SoruLab AI", "Canlı soru çözücü", Icons.Filled.AutoAwesome)
                     )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    StitchQuickBentoCard(
-                        title = "Soru Pratiği",
-                        subtitle = "TYT & AYT Konu Bazlı",
-                        badgeText = "Tüm Dersler",
-                        tintColor = Color(0xFF2563EB),
-                        tintBg = Color(0xFFEFF6FF),
-                        badgeBorder = Color(0xFFDBEAFE),
-                        icon = Icons.Outlined.PhoneAndroid,
-                        onClick = { onNavigateTab(MainNavTab.SORU_PRATIGI) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("shortcut_soru_pratigi")
-                    )
-                    StitchQuickBentoCard(
-                        title = "Denemeler",
-                        subtitle = "Genel ve Branş Deneme",
-                        badgeText = "TYT • AYT",
-                        tintColor = Color(0xFF9333EA),
-                        tintBg = Color(0xFFFAF5FF),
-                        badgeBorder = Color(0xFFE9D5FF),
-                        icon = Icons.Outlined.Article,
-                        onClick = { onNavigateTab(MainNavTab.DENEMELER) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("shortcut_denemeler")
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    StitchQuickBentoCard(
-                        title = "Soru Kumbaram",
-                        subtitle = "$customQuestionsCount Özel Soru",
-                        badgeText = "Soru Havuzu",
-                        tintColor = Color(0xFF059669),
-                        tintBg = Color(0xFFECFDF5),
-                        badgeBorder = Color(0xFFA7F3D0),
-                        icon = Icons.Outlined.CollectionsBookmark,
-                        onClick = onOpenPdfCropper,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("shortcut_soru_kumbaram")
-                    )
-                    StitchQuickBentoCard(
-                        title = "SoruLab AI",
-                        subtitle = "Canlı Soru Çözücü",
-                        badgeText = "AI Asistan",
-                        tintColor = Color(0xFFD97706),
-                        tintBg = Color(0xFFFFFBEB),
-                        badgeBorder = Color(0xFFFDE68A),
-                        icon = Icons.Filled.AutoAwesome,
-                        onClick = onOpenAiAssistant,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("shortcut_ai_solver")
-                    )
+                    val actions = listOf<() -> Unit>({ onNavigateTab(MainNavTab.SORU_PRATIGI) }, { onNavigateTab(MainNavTab.DENEMELER) }, onOpenPdfCropper, onOpenAiAssistant)
+                    val tags = listOf("shortcut_soru_pratigi", "shortcut_denemeler", "shortcut_soru_kumbaram", "shortcut_ai_solver")
+                    modules.chunked(if (wide) 2 else 1).forEachIndexed { rowIndex, group ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            group.forEachIndexed { columnIndex, module ->
+                                val index = rowIndex * (if (wide) 2 else 1) + columnIndex
+                                Surface(onClick = actions[index], modifier = Modifier.weight(1f).testTag(tags[index]), shape = RoundedCornerShape(12.dp), color = scheme.surface, border = BorderStroke(1.dp, scheme.outlineVariant)) {
+                                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Icon(module.third, contentDescription = null, tint = scheme.primary)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(module.first, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                                            Text(module.second, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                                        }
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = scheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -1068,6 +1068,20 @@ class AiSolverViewModel : ViewModel() {
         }
     }
 
+    fun studySummary(prompt: String, records: List<com.example.data.TestResultRecord>, exam: com.example.data.ExamType) {
+        val id = java.util.UUID.randomUUID()
+        _messages.value = _messages.value + AiChatMessage("ask_$id", true, prompt)
+        viewModelScope.launch {
+            val advice = withContext(Dispatchers.Default) {
+                val progress = com.example.util.LearningProgressAnalytics.calculate(records, exam)
+                com.example.util.studyAdvice(progress, exam, prompt.contains("plan", ignoreCase = true))
+            }
+            if (_messages.value.any { it.id == "ask_$id" }) {
+                _messages.value = _messages.value + AiChatMessage("reply_$id", false, advice)
+            }
+        }
+    }
+
     fun sendFreeMessage(userText: String, bitmap: Bitmap? = null) {
         if (userText.isBlank() && bitmap == null) return
         _messages.value = _messages.value + AiChatMessage(

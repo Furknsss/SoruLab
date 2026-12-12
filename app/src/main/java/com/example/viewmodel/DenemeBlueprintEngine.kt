@@ -38,7 +38,7 @@ data class DenemeBlueprint(
 ) {
     val questionCount: Int get() = sections.sumOf { it.count }
 }
-enum class DenemeKind { BRANS, KONU }
+enum class DenemeKind { BRANS, KONU, KARMA }
 enum class DenemeDifficulty(val label: String) {
     DENGELI("Dengeli"), KOLAY("Kolay"), ORTA("Orta"), ZOR("Zor")
 }
@@ -170,6 +170,10 @@ object DenemePlanner {
         val subject = SoruLabCatalog.allSubjects.firstOrNull {
             it.id == request.subjectId && it.examType == request.examType
         } ?: return null
+        if (request.kind == DenemeKind.KARMA) {
+            if (request.count !in 1..40) return null
+            return listOf(DenemeSection(subject.id, request.count, subject.name, subject.topics.map { it.id }.toSet()))
+        }
         val topic = subject.topics.firstOrNull { it.id == request.topicId } ?: return null
         return listOf(DenemeSection(subject.id, request.count.coerceIn(1,40), topic.name, setOf(topic.id)))
     }
@@ -287,8 +291,9 @@ object DenemePlanner {
             blueprint?.label ?: "Branş Denemesi"
         else {
             val subject = SoruLabCatalog.allSubjects.first { it.id == request.subjectId }
-            val topic = subject.topics.first { it.id == request.topicId }
-            subject.examType.name + " " + subject.name + " • " + topic.name
+            val label = if (request.kind == DenemeKind.KARMA) "Karma deneme"
+                else subject.topics.first { it.id == request.topicId }.name
+            subject.examType.name + " " + subject.name + " • " + label
         }
         val minutes = (request.durationMinutes.takeIf { it > 0 }
             ?: blueprint?.minutes ?: (expected * 1.8f).toInt()).coerceIn(5,240)
@@ -316,7 +321,7 @@ object DenemePlanner {
                 stepByStepSolution = record.cleanSolutionSummary,
                 bookId = record.bookId,
                 sourceQuestionId = record.id,
-                subject = if (request.kind == DenemeKind.KONU) subject.name else slices.firstOrNull { it.subjectId == record.subjectId &&
+                subject = if (request.kind != DenemeKind.BRANS) subject.name else slices.firstOrNull { it.subjectId == record.subjectId &&
                     (it.allowedTopicIds.isEmpty() || record.topicId in it.allowedTopicIds) }?.label ?: subject.name,
                 sourceBookTitle = record.sourceBookTitle.ifBlank { record.bookOrTestName },
                 sourceTestId = record.sourceTestId,

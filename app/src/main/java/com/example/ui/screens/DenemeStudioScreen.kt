@@ -164,6 +164,44 @@ fun DenemeStudioScreen(
                 }
             }
         }
+        item {
+            val counts by produceState<Map<String, Int>>(emptyMap(), customQuestions, selectedFilter) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val subjects = SoruLabCatalog.allSubjects.associateBy { it.id }
+                    customQuestions.asSequence().filter { q ->
+                        val subject = subjects[q.subjectId]
+                        subject != null && (selectedFilter == null || subject.examType == selectedFilter) &&
+                            q.examType.equals(subject.examType.name, true) && DenemePlanner.eligible(q, DenemeDifficulty.DENGELI)
+                    }.distinctBy { it.id }.groupingBy { it.subjectId }.eachCount()
+                }
+            }
+            val subjects = SoruLabCatalog.allSubjects.filter { it.id in counts }
+            var choice by remember(selectedFilter) { mutableStateOf<String?>(null) }
+            val subject = subjects.find { it.id == choice } ?: subjects.firstOrNull()
+            if (subject != null) {
+                val limit = minOf(40, counts.getValue(subject.id))
+                var count by remember(subject.id, limit) { mutableIntStateOf(minOf(10, limit)) }
+                Surface(color = pale, shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Hızlı karma deneme", color = navy, fontWeight = FontWeight.Bold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(subjects.size) { index ->
+                                val option = subjects[index]
+                                ChoiceChip("${option.examType.name} ${option.name}", option.id == subject.id) { choice = option.id }
+                            }
+                        }
+                        val minutes = (count * 1.8f).toInt().coerceAtLeast(5)
+                        Text("$count soru • $minutes dk • Havuzda ${counts[subject.id]} uygun soru", color = ink)
+                        if (limit > 1) Slider(value = count.toFloat(), valueRange = 1f..limit.toFloat(),
+                            steps = limit - 2, onValueChange = { count = kotlin.math.round(it).toInt() })
+                        Button(onClick = {
+                            onCreateDeneme(DenemeRequest(DenemeKind.KARMA, subject.examType, subjectId = subject.id,
+                                count = count, durationMinutes = minutes))
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Karma denemeye başla") }
+                    }
+                }
+            }
+        }
         if (listed.isEmpty()) {
             item {
                 Surface(color = pale,shape = RoundedCornerShape(18.dp),

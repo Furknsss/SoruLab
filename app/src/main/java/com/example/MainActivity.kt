@@ -564,7 +564,16 @@ private fun AiAssistantAndBannerHost(
         onAskQuestionSolution = { q, prompt ->
             aiViewModel.askAboutQuestion(q, context.applicationContext, prompt)
         },
-        onSendFreeMessage = { text -> aiViewModel.sendFreeMessage(text) },
+        onSendFreeMessage = { text ->
+            val exam = when {
+                text.contains("AYT", true) -> com.example.data.ExamType.AYT
+                text.contains("TYT", true) -> com.example.data.ExamType.TYT
+                else -> mainViewModel.selectedExamType.value
+            }
+            if (listOf("plan", "yanlış", "hata", "analiz", "netim").any { text.contains(it, true) }) {
+                aiViewModel.studySummary(text, mainViewModel.userTestResults.value, exam)
+            } else aiViewModel.sendFreeMessage(text)
+        },
         onClearHistory = { aiViewModel.clearChatHistory() }
     )
 

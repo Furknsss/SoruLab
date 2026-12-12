@@ -37,6 +37,17 @@ class DenemeBlueprintEngineTest {
         }
     }
 
+    @Test fun customMixIncludesMultipleTopicsWithinOneSubject() {
+        val subject = SoruLabCatalog.allSubjects.first { it.id == "tyt_fizik" }
+        val pool = records(subject.id, subject.topics[0].id, 2, "a") +
+            records(subject.id, subject.topics[1].id, 2, "b")
+        val request = DenemeRequest(DenemeKind.KARMA, ExamType.TYT, subjectId = subject.id, count = 4)
+        val result = DenemePlanner.build(request, pool) as DenemePlan.Ready
+        assertEquals(4, result.test.questions.map { it.sourceQuestionId }.distinct().size)
+        assertTrue(DenemePlanner.build(request.copy(count = 5), pool) is DenemePlan.Missing)
+        assertTrue(DenemePlanner.build(request.copy(examType = ExamType.AYT), pool) is DenemePlan.Missing)
+    }
+
     @Test fun officialFenQuotasStayExact() {
         val pool = completeBank("tyt_fen")
         val ready = DenemePlanner.build(

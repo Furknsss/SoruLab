@@ -1177,7 +1177,7 @@ fun SoruLabAiAssistantDialog(
                                 if (focusedQuestion != null) {
                                     onAskQuestionSolution(focusedQuestion, "Bu soruyu en hızlı ÖSYM kısayoluyla nasıl çözerim?")
                                 } else {
-                                    onSendFreeMessage("TYT Matematik temel kavramlar ve tek-çift sayı sorularında en pratik ÖSYM kısayolları nelerdir?")
+                                    onSendFreeMessage("TYT hata analizi")
                                 }
                             },
                             leadingIcon = {
@@ -1188,14 +1188,14 @@ fun SoruLabAiAssistantDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
-                            label = { Text("ÖSYM Kısayolu") }
+                            label = { Text(if (focusedQuestion == null) "TYT hata analizi" else "ÖSYM Kısayolu") }
                         )
                         AssistChip(
                             onClick = {
                                 if (focusedQuestion != null) {
                                     onAskQuestionSolution(focusedQuestion, "Öncülleri tek tek inceleyip neden doğru veya yanlış olduğunu açıklar mısın?")
                                 } else {
-                                    onSendFreeMessage("AYT Fonksiyonlar ve Polinomlar konularında sınavda en çok çıkan soru kalıpları hangileridir?")
+                                    onSendFreeMessage("AYT hata analizi")
                                 }
                             },
                             leadingIcon = {
@@ -1206,11 +1206,11 @@ fun SoruLabAiAssistantDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
-                            label = { Text("Adım Adım Öncül Analizi") }
+                            label = { Text(if (focusedQuestion == null) "AYT hata analizi" else "Adım Adım Öncül Analizi") }
                         )
                         AssistChip(
                             onClick = {
-                                onSendFreeMessage("Bugün 3 saatlik verimli bir TYT-AYT soru çözüm rutini nasıl planlamalıyım?")
+                                onSendFreeMessage("Bugün için 30 dakikalık bir çalışma planı öner.")
                             },
                             leadingIcon = {
                                 Icon(

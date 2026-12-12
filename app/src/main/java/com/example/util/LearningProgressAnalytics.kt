@@ -194,3 +194,32 @@ internal fun isExamAttempt(id: String) = id.startsWith("deneme_v147_") || id.sta
 
 internal val ProgressCounts.recoverableNet: Double
     get() = wrong * 1.25 + blank
+
+internal fun studyAdvice(report: LearningProgressReport, exam: ExamType, plan: Boolean): String {
+    val counts = report.counts
+    if (counts.graded == 0) return "${exam.name} için puanlanmış soru bulamadım. Soru Pratiği'nden kısa bir test çöz, ardından sonuçlarını birlikte inceleyelim."
+    val focus = report.subjects.flatMap { subject ->
+        subject.children.filter { it.classified && it.counts.recoverableNet > 0 }.map { subject.label to it }
+    }.sortedByDescending { it.second.counts.recoverableNet }.take(3)
+    return buildString {
+        appendLine("${exam.name} • ${counts.graded} puanlanan soru")
+        appendLine("${counts.correct} doğru, ${counts.wrong} yanlış, ${counts.blank} boş")
+        if (focus.isNotEmpty()) {
+            appendLine("Öncelikli tekrar konuların")
+            focus.forEach { (subject, topic) ->
+                appendLine("• $subject / ${topic.label} — ${topic.counts.wrong} yanlış, ${topic.counts.blank} boş")
+            }
+        }
+        if (plan) {
+            val target = focus.firstOrNull()?.second?.label ?: "Seçtiğin ders"
+            appendLine("Bugün için 30 dakika")
+            appendLine("5 dk • $target için kısa konu tekrarı yap.")
+            appendLine("15 dk • Süre tutarak bir karma deneme ya da konu testi çöz.")
+            append("10 dk • Sonuç raporundan yanlış ve boşları yeniden çöz. Hepsi doğruysa çözüm süreni karşılaştır.")
+        } else if (counts.recoverableNet == 0.0) {
+            append("Puanlanan tüm sorular doğru. Şimdi daha zor bir test deneyebilirsin.")
+        } else {
+            append("Yanlışları doğruya çevirmek soru başına 1,25 net, boşları doğruya çevirmek 1 net kazandırır.")
+        }
+    }.trim()
+}
